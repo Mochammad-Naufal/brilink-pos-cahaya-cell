@@ -1,20 +1,56 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# BRILink POS — Cahaya Cell
 
-# Run and deploy your AI Studio app
+Sistem operasional dan pengelolaan keuangan untuk agen BRILink Cahaya Cell: pencatatan transaksi, shift kasir, saldo kas dan rekening, serta pemantauan oleh Owner.
 
-This contains everything you need to run your app locally.
+Sistem hanya **mencatat** transaksi yang sudah dilakukan. Sistem tidak mengeksekusi transaksi perbankan.
 
-View your app in AI Studio: https://ai.studio/apps/cdd62dad-41da-4d01-a937-ab4cf37a1674
+## Struktur
 
-## Run Locally
+| Folder | Isi |
+|---|---|
+| `src/` | Frontend web: React 19 + Vite + TypeScript + Tailwind |
+| `backend/` | Backend: NestJS + Prisma + PostgreSQL |
+| `docs/architecture/` | Spesifikasi database |
+| `PRD v.2.docx` | Dokumen kebutuhan produk (PRD) versi 0.2 |
 
-**Prerequisites:**  Node.js
+## Status
 
+Tahap 0 (persiapan). Frontend saat ini masih prototipe **Owner Portal** dengan data contoh (`src/data/mockData.ts`). Backend baru berupa kerangka dengan endpoint pengecekan. Belum ada login maupun database.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Menjalankan di komputer sendiri
+
+Prasyarat: Node.js 22 atau lebih baru.
+
+**Backend** (terminal pertama):
+
+```powershell
+cd backend
+npm install
+copy .env.example .env
+npm run start:dev
+```
+
+Cek di browser: http://localhost:3001/api/v1/health
+
+**Frontend** (terminal kedua, dari folder utama):
+
+```powershell
+npm install
+npm run dev
+```
+
+Buka http://localhost:3000
+
+## Pengecekan sebelum commit
+
+```powershell
+npm run lint     # pemeriksaan tipe frontend
+npm run build    # build frontend
+cd backend
+npm run build    # build backend
+```
+
+## Keamanan
+
+- File `.env` tidak boleh di-commit. Hanya `.env.example` yang masuk ke Git.
+- Kunci rahasia hanya boleh berada di backend, tidak pernah di frontend.
