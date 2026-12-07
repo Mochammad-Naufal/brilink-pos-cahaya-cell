@@ -1,0 +1,288 @@
+export type Period = 'today' | '7d' | '30d' | 'month' | 'custom';
+
+
+export interface Outlet {
+  id: string;
+  name: string;
+  code: string;
+  address: string;
+  cashBalance: number;
+  digitalBalance: number;
+  todayTxCount: number;
+  todayVolume: number;
+  todayProfit: number;
+  activeCashier: string;
+  shiftStatus: 'open' | 'closed' | 'overdue';
+}
+
+export interface FinancialKPIs {
+  cashBalance: number;
+  digitalBalance: number;
+  totalTransactions: number;
+  totalVolume: number;
+  estimatedProfit: number;
+  cashLimit: number;
+  growthTx: number;
+  growthProfit: number;
+}
+
+export interface DailyPerformancePoint {
+  date: string;
+  dayLabel: string;
+  volume: number;
+  txCount: number;
+  cashVolume: number;
+  digitalVolume: number;
+}
+
+export interface AttentionItem {
+  id: string;
+  type: 'shift' | 'reconciliation' | 'cash_limit' | 'operational';
+  title: string;
+  description: string;
+  outletId: string;
+  outletName: string;
+  amount?: number;
+  severity: 'high' | 'medium' | 'low';
+  actionLabel: string;
+  resolved: boolean;
+  timestamp: string;
+}
+
+export interface OperationalAccount {
+  id: string;
+  bankName: string;
+  accountType: string;
+  maskedNumber: string;
+  fullNumber: string;
+  balance: number;
+  isPrimary: boolean;
+  status: 'connected' | 'syncing' | 'warning';
+  lastSync: string;
+}
+
+export interface TransactionActivityLog {
+  time: string;
+  actor: string;
+  role: string;
+  action: string;
+  note?: string;
+}
+
+export interface RapidRepeatInfo {
+  gapSeconds: number;
+  relatedTxId: string;
+  account: string;
+  groupId: string;
+}
+
+export interface AccountingImpact {
+  cashDrawerDelta: number;
+  bankBalanceDelta: number;
+  feeIncome: number;
+  flowDescription: string;
+}
+
+export interface Transaction {
+  id: string;
+  refNumber: string;
+  timestamp: string;
+  serviceName: string;
+  category: 'transfer' | 'tarik_tunai' | 'setor_tunai' | 'pln' | 'bpjs' | 'pulsa' | 'qris';
+  cashierName: string;
+  outletId: string;
+  outletName: string;
+  amount: number;
+  fee: number;
+  status: 'sukses' | 'proses' | 'gagal';
+  customerName?: string;
+  destinationAccount?: string;
+  date?: string;
+  timeExact?: string;
+  sourceAccount?: string;
+  operationalAccountId?: string;
+  operationalAccountName?: string;
+  customerPhone?: string;
+  notes?: string;
+  needsAudit?: boolean;
+  auditReason?: string;
+  rapidRepeat?: RapidRepeatInfo;
+  accountingImpact?: AccountingImpact;
+  activityLogs?: TransactionActivityLog[];
+}
+
+export interface ShiftAuditRecord {
+  id: string;
+  outletId: string;
+  outletName: string;
+  shiftName: string; // 'Shift Pagi (07:00 - 15:00)' | 'Shift Siang (15:00 - 23:00)'
+  cashierName: string;
+  cashierCode: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  startingCash: number; // Saldo awal laci kasir
+  cashIn: number;       // Kas masuk
+  cashOut: number;      // Kas keluar
+  systemCash: number;   // Saldo tercatat sistem POS
+  actualCash: number | null; // Saldo fisik aktual (null jika belum ditutup)
+  variance: number | null;   // actualCash - systemCash (null jika belum ditutup)
+  status: 'closed' | 'open' | 'overdue';
+  reconciliationStatus: 'balanced' | 'shortage' | 'overage' | 'pending';
+  notes?: string;
+}
+
+export interface AccountMutationRecord {
+  id: string;
+  outletId: string;
+  accountId: string;
+  accountName: string;
+  timestamp: string;
+  refNumber: string;
+  description: string;
+  channel: string;
+  type: 'debit' | 'credit';
+  amount: number;
+  runningBalance: number;
+}
+
+// ==========================================
+// PUSAT PERHATIAN OWNER (OWNER ATTENTION CENTER)
+// ==========================================
+
+export type OwnerActionType = 
+  | 'modal_request' 
+  | 'expense_request' 
+  | 'tx_correction' 
+  | 'tx_deletion' 
+  | 'cash_variance';
+
+export type OwnerActionStatus = 'pending' | 'approved' | 'rejected' | 'investigated';
+
+export interface OwnerActionItem {
+  id: string;
+  type: OwnerActionType;
+  title: string;
+  description: string;
+  cashierName: string;
+  cashierCode: string;
+  outletId: string;
+  outletName: string;
+  severity: 'high' | 'medium' | 'low';
+  status: OwnerActionStatus;
+  submittedAt: string;
+  amount?: number;
+  requestedAmount?: number;
+  reason?: string;
+  originalTxId?: string;
+  originalTxRef?: string;
+  serviceName?: string;
+  customerName?: string;
+  proposedCorrection?: string;
+  systemCash?: number;
+  actualCash?: number;
+  variance?: number;
+  shiftName?: string;
+  expenseCategory?: string;
+  urgencyReason?: string;
+  targetNavigation?: 'transactions' | 'reports' | 'cashiers' | 'finance';
+  contextPayload?: Record<string, string | number | boolean>;
+}
+
+export type OwnerMonitoringType = 
+  | 'special_fee_tx' 
+  | 'shift_status' 
+  | 'low_cash_drawer' 
+  | 'pending_tx'
+  | 'shift_handover';
+
+export interface OwnerSpecialFeeItem {
+  id: string;
+  txRef: string;
+  serviceName: string;
+  cashierName: string;
+  defaultFee: number;
+  customFee: number;
+  difference: number;
+  reason: string;
+  timestamp: string;
+}
+
+export interface OwnerMonitoringItem {
+  id: string;
+  type: OwnerMonitoringType;
+  title: string;
+  description: string;
+  cashierName?: string;
+  outletId: string;
+  outletName: string;
+  amount?: number;
+  count?: number;
+  severity: 'info' | 'warning';
+  timestamp: string;
+  resolved: boolean;
+  specialFeeList?: OwnerSpecialFeeItem[];
+  thresholdMin?: number;
+  currentValue?: number;
+  shiftInfo?: {
+    shiftName: string;
+    cashierName: string;
+    checkInTime: string;
+    cashDrawerAmount: number;
+    custodyStatus: string;
+  };
+  pendingTxInfo?: {
+    txId: string;
+    refNumber: string;
+    serviceName: string;
+    amount: number;
+    customerName: string;
+    waitingMinutes: number;
+    cashierName: string;
+  };
+  targetNavigation?: 'transactions' | 'reports' | 'cashiers';
+  contextPayload?: Record<string, string | number | boolean>;
+}
+
+// ==========================================
+// AI OPERATIONAL SUMMARY (RINGKASAN AI)
+// ==========================================
+
+export interface AiInsightItem {
+  id: string;
+  category: 'variance' | 'liquidity' | 'modal' | 'fee' | 'performance';
+  title: string;
+  description: string;
+  nominal?: number;
+  importance: 'high' | 'medium';
+}
+
+export interface AiSuggestedAction {
+  id: string;
+  text: string;
+  priority: number;
+}
+
+export interface AiOperationalSummaryData {
+  conditionOverview: string;
+  keyInsights: AiInsightItem[];
+  suggestedActions: AiSuggestedAction[];
+  periodLabel: string;
+  lastUpdated: string;
+  financialAnalysis?: {
+    cashDrawerRatio: string;
+    safeOperationalDays: string;
+    liquidityStatus: string;
+  };
+  transactionAnalysis?: {
+    peakHours: string;
+    specialFeeImpact: string;
+    pendingRisk: string;
+  };
+  shiftAnalysis?: {
+    handoverHealth: string;
+    discrepancyNote: string;
+  };
+}
+
+

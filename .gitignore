@@ -1,0 +1,17 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+*.zip
+# Dokumen audit dan arsip (disimpan lokal saja)
+/audit/
+/AUDIT_*.md
+/DAFTAR_FITUR_WEBSITE_BRILINK_POS.md
+/DOKUMENTASI_TAMPILAN_DASHBOARD_OWNER.md
+/evaluasi_ui_ux_pemantauan_shift.md
+/.agents/
+/docs/screenshots/

@@ -1,0 +1,6 @@
+{
+  "name": "BRILink POS — Owner Dashboard",
+  "description": "Dashboard Finansial & Operasional Owner BRILink POS berbasis Tablet Landscape dengan visualisasi cash balance, digital balance, performa transaksi, dan penanganan operasional.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
