@@ -1,0 +1,592 @@
+// Skema database BRILink POS — Cahaya Cell (MVP, Tahap 1)
+//
+// Aturan umum:
+// - Semua uang = BigInt Rupiah utuh (tanpa desimal).
+// - Semua waktu = timestamptz (UTC).
+// - Tidak ada penghapusan data keuangan; koreksi lewat jurnal pembalik (reversal).
+// - CHECK constraint, partial unique index, dan trigger append-only ada di file SQL migrasi
+//   (Prisma tidak bisa menuliskannya di sini). Karena itu pakai `prisma migrate deploy`,
+//   JANGAN `prisma migrate dev` (akan mengira objek-objek itu "drift").
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────── Enum ─────────────────────────
+
+enum UserRole {
+  OWNER
+  CASHIER
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+  LOCKED
+}
+
+enum AccountCategory {
+  CASH_DRAWER
+  MAIN_CASH
+  BANK_ACCOUNT
+  DIGITAL_ACCOUNT
+}
+
+enum CoaType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+enum NormalBalance {
+  DEBIT
+  CREDIT
+}
+
+/// Template aliran dana layanan (Owner memilih dari daftar ini, bukan debit/kredit manual).
+enum FundFlow {
+  /// Nasabah menyerahkan tunai -> uang tunai masuk, saldo rekening berkurang (transfer, top-up, bayar tagihan, setor).
+  CASH_IN_ACCOUNT_OUT
+  /// Nasabah transfer ke rekening agen -> saldo rekening bertambah, uang tunai keluar (tarik tunai).
+  ACCOUNT_IN_CASH_OUT
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+enum OwnerReviewStatus {
+  NOT_REVIEWED
+  REVIEWED
+  RESOLVED
+}
+
+enum TransactionStatus {
+  POSTED
+  REVERSED
+}
+
+enum FeePaymentMethod {
+  CASH
+  TRANSFER
+}
+
+enum JournalKind {
+  STANDARD
+  REVERSAL
+  ADJUSTMENT
+}
+
+enum JournalSource {
+  OPENING_BALANCE
+  TRANSACTION
+  TRANSACTION_REVERSAL
+  ACCOUNT_TRANSFER
+  ACCOUNT_TRANSFER_REVERSAL
+  SHIFT_VARIANCE
+  MANUAL_ADJUSTMENT
+}
+
+enum EntrySide {
+  DEBIT
+  CREDIT
+}
+
+enum TransferStatus {
+  POSTED
+  REVERSED
+}
+
+// ───────────────────────── Bisnis & outlet ─────────────────────────
+
+model Business {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code      String   @unique
+  name      String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlets            Outlet[]
+  users              User[]
+  chartOfAccounts    ChartOfAccount[]
+  operationalAccounts OperationalAccount[]
+  serviceTypes       ServiceType[]
+  shifts             Shift[]
+  transactions       Transaction[]
+  journalEntries     JournalEntry[]
+  ledgerEntries      LedgerEntry[]
+  accountTransfers   AccountTransfer[]
+  auditLogs          AuditLog[]
+  documentCounters   DocumentCounter[]
+
+  @@map("businesses")
+}
+
+model Outlet {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId String   @map("business_id") @db.Uuid
+  code       String
+  name       String
+  address    String?
+  phone      String?
+  timezone   String   @default("Asia/Jakarta")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  business            Business             @relation(fields: [businessId], references: [id])
+  users               User[]
+  operationalAccounts OperationalAccount[]
+  shifts              Shift[]
+  transactions        Transaction[]
+  journalEntries      JournalEntry[]
+  accountTransfers    AccountTransfer[]
+
+  @@unique([businessId, code])
+  @@index([businessId, isActive])
+  @@map("outlets")
+}
+
+// ───────────────────────── Pengguna & sesi ─────────────────────────
+
+model User {
+  id                  String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId          String        @map("business_id") @db.Uuid
+  /// Wajib terisi untuk CASHIER (dijaga CHECK), kosong untuk OWNER.
+  outletId            String?       @map("outlet_id") @db.Uuid
+  /// Unik secara global (keputusan OD-DB-02).
+  username            String        @unique
+  fullName            String        @map("full_name")
+  phone               String?
+  role                UserRole
+  passwordHash        String        @map("password_hash")
+  pinHash             String?       @map("pin_hash")
+  mustChangePassword  Boolean       @default(true) @map("must_change_password")
+  accountStatus       AccountStatus @default(ACTIVE) @map("account_status")
+  failedLoginAttempts Int           @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime?     @map("locked_until") @db.Timestamptz(6)
+  lastLoginAt         DateTime?     @map("last_login_at") @db.Timestamptz(6)
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  business Business @relation(fields: [businessId], references: [id])
+  outlet   Outlet?  @relation(fields: [outletId], references: [id])
+
+  sessions                 UserSession[]
+  drawerAccount            OperationalAccount?
+  shiftsAsCashier          Shift[]             @relation("ShiftCashier")
+  shiftsReviewed           Shift[]             @relation("ShiftReviewer")
+  transactionsAsCashier    Transaction[]       @relation("TransactionCashier")
+  transactionsReversed     Transaction[]       @relation("TransactionReverser")
+  journalEntriesCreated    JournalEntry[]
+  feeTiersCreated          ServiceFeeTier[]
+  transfersCreated         AccountTransfer[]   @relation("TransferCreator")
+  transfersReversed        AccountTransfer[]   @relation("TransferReverser")
+  auditLogs                AuditLog[]
+
+  @@index([businessId, role, accountStatus])
+  @@map("users")
+}
+
+model UserSession {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  refreshTokenHash String    @unique @map("refresh_token_hash")
+  deviceName       String?   @map("device_name")
+  ipAddress        String?   @map("ip_address")
+  userAgent        String?   @map("user_agent")
+  lastActivityAt   DateTime  @default(now()) @map("last_activity_at") @db.Timestamptz(6)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokeReason     String?   @map("revoke_reason")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, revokedAt])
+  @@index([lastActivityAt])
+  @@map("user_sessions")
+}
+
+// ───────────────────────── Akuntansi ─────────────────────────
+
+model ChartOfAccount {
+  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId    String        @map("business_id") @db.Uuid
+  code          String
+  name          String
+  accountType   CoaType       @map("account_type")
+  normalBalance NormalBalance @map("normal_balance")
+  /// true = dibuat otomatis oleh sistem (disembunyikan dari pengguna).
+  isSystem      Boolean       @default(true) @map("is_system")
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business           Business              @relation(fields: [businessId], references: [id])
+  operationalAccount OperationalAccount?
+  ledgerEntries      LedgerEntry[]
+
+  @@unique([businessId, code])
+  @@map("chart_of_accounts")
+}
+
+/// Rekening/kas yang saldonya dilacak. 1:1 dengan satu akun COA (OD-COA-01).
+model OperationalAccount {
+  id                     String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId             String          @map("business_id") @db.Uuid
+  outletId               String          @map("outlet_id") @db.Uuid
+  coaAccountId           String          @unique @map("coa_account_id") @db.Uuid
+  category               AccountCategory
+  name                   String
+  institutionName        String?         @map("institution_name")
+  accountNumberMasked    String?         @map("account_number_masked")
+  accountNumberEncrypted String?         @map("account_number_encrypted")
+  /// Hanya untuk CASH_DRAWER: kasir pemilik laci (1 kasir = 1 laci).
+  cashierUserId          String?         @unique @map("cashier_user_id") @db.Uuid
+  openingBalance         BigInt          @default(0) @map("opening_balance")
+  /// Hanya boleh diubah dari layanan posting buku besar, dalam satu DB transaction.
+  currentBalance         BigInt          @default(0) @map("current_balance")
+  /// Untuk optimistic locking / deteksi perubahan bersamaan.
+  version                Int             @default(0)
+  isActive               Boolean         @default(true) @map("is_active")
+  createdAt              DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  business     Business       @relation(fields: [businessId], references: [id])
+  outlet       Outlet         @relation(fields: [outletId], references: [id])
+  coaAccount   ChartOfAccount @relation(fields: [coaAccountId], references: [id])
+  cashierUser  User?          @relation(fields: [cashierUserId], references: [id])
+
+  ledgerEntries          LedgerEntry[]
+  shiftsAsDrawer         Shift[]
+  shiftClosings          ShiftAccountClosing[]
+  txAsPrincipalAccount   Transaction[]         @relation("TxPrincipalAccount")
+  txAsCashAccount        Transaction[]         @relation("TxCashAccount")
+  txAsFeeAccount         Transaction[]         @relation("TxFeeAccount")
+  transfersOut           AccountTransfer[]     @relation("TransferSource")
+  transfersIn            AccountTransfer[]     @relation("TransferDestination")
+
+  @@unique([businessId, name])
+  @@index([businessId, category, isActive])
+  @@map("operational_accounts")
+}
+
+model JournalEntry {
+  id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId        String        @map("business_id") @db.Uuid
+  outletId          String?       @map("outlet_id") @db.Uuid
+  journalNumber     String        @map("journal_number")
+  entryDate         DateTime      @map("entry_date") @db.Date
+  kind              JournalKind
+  sourceType        JournalSource @map("source_type")
+  sourceId          String?       @map("source_id") @db.Uuid
+  /// Terisi hanya bila kind = REVERSAL; maksimal 1 pembalik per jurnal asal.
+  reversesJournalId String?       @unique @map("reverses_journal_id") @db.Uuid
+  description       String
+  /// Total sisi debit (= total sisi kredit).
+  totalAmount       BigInt        @map("total_amount")
+  createdByUserId   String        @map("created_by_user_id") @db.Uuid
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business        Business        @relation(fields: [businessId], references: [id])
+  outlet          Outlet?         @relation(fields: [outletId], references: [id])
+  createdBy       User            @relation(fields: [createdByUserId], references: [id])
+  reversesJournal JournalEntry?   @relation("JournalReversal", fields: [reversesJournalId], references: [id])
+  reversedBy      JournalEntry?   @relation("JournalReversal")
+
+  ledgerEntries           LedgerEntry[]
+  txJournal               Transaction[]           @relation("TxJournal")
+  txReversalJournal       Transaction[]           @relation("TxReversalJournal")
+  transferJournal         AccountTransfer[]       @relation("TransferJournal")
+  transferReversalJournal AccountTransfer[]       @relation("TransferReversalJournal")
+  closingAdjustments      ShiftAccountClosing[]
+
+  @@unique([businessId, journalNumber])
+  @@index([sourceType, sourceId])
+  @@index([businessId, entryDate])
+  @@map("journal_entries")
+}
+
+/// Buku besar: hanya boleh ditambah (append-only), dijaga trigger di SQL migrasi.
+model LedgerEntry {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId          String    @map("business_id") @db.Uuid
+  journalEntryId      String    @map("journal_entry_id") @db.Uuid
+  coaAccountId        String    @map("coa_account_id") @db.Uuid
+  operationalAccountId String?  @map("operational_account_id") @db.Uuid
+  shiftId             String?   @map("shift_id") @db.Uuid
+  side                EntrySide
+  amount              BigInt
+  /// Saldo rekening setelah baris ini (hanya jika operationalAccountId terisi).
+  runningBalanceAfter BigInt?   @map("running_balance_after")
+  description         String?
+  occurredAt          DateTime  @map("occurred_at") @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business           Business            @relation(fields: [businessId], references: [id])
+  journalEntry       JournalEntry        @relation(fields: [journalEntryId], references: [id])
+  coaAccount         ChartOfAccount      @relation(fields: [coaAccountId], references: [id])
+  operationalAccount OperationalAccount? @relation(fields: [operationalAccountId], references: [id])
+  shift              Shift?              @relation(fields: [shiftId], references: [id])
+
+  @@index([journalEntryId])
+  @@index([operationalAccountId, occurredAt])
+  @@index([shiftId])
+  @@index([businessId, occurredAt])
+  @@map("ledger_entries")
+}
+
+// ───────────────────────── Layanan & fee ─────────────────────────
+
+model ServiceType {
+  id                       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId               String   @map("business_id") @db.Uuid
+  code                     String
+  name                     String
+  fundFlow                 FundFlow @map("fund_flow")
+  /// true = fee ikut masuk ke rekening pokok (tarik tunai). false = kasir memilih rekening/kas untuk fee.
+  feeFollowsPrincipalAccount Boolean @default(false) @map("fee_follows_principal_account")
+  isActive                 Boolean  @default(true) @map("is_active")
+  sortOrder                Int      @default(0) @map("sort_order")
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  business     Business         @relation(fields: [businessId], references: [id])
+  feeTiers     ServiceFeeTier[]
+  transactions Transaction[]
+
+  @@unique([businessId, code])
+  @@map("service_types")
+}
+
+/// Fee berjenjang menurut nominal. Perubahan fee = baris baru; baris lama ditutup (valid_to).
+model ServiceFeeTier {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  serviceTypeId   String    @map("service_type_id") @db.Uuid
+  /// Batas bawah (inklusif).
+  minAmount       BigInt    @map("min_amount")
+  /// Batas atas (inklusif); null = tanpa batas atas.
+  maxAmount       BigInt?   @map("max_amount")
+  feeAmount       BigInt    @map("fee_amount")
+  validFrom       DateTime  @default(now()) @map("valid_from") @db.Timestamptz(6)
+  /// null = jenjang yang masih berlaku.
+  validTo         DateTime? @map("valid_to") @db.Timestamptz(6)
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  serviceType ServiceType @relation(fields: [serviceTypeId], references: [id])
+  createdBy   User        @relation(fields: [createdByUserId], references: [id])
+
+  @@index([serviceTypeId, validTo])
+  @@map("service_fee_tiers")
+}
+
+// ───────────────────────── Shift ─────────────────────────
+
+model Shift {
+  id                  String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId          String            @map("business_id") @db.Uuid
+  outletId            String            @map("outlet_id") @db.Uuid
+  cashierUserId       String            @map("cashier_user_id") @db.Uuid
+  cashDrawerAccountId String            @map("cash_drawer_account_id") @db.Uuid
+  status              ShiftStatus       @default(OPEN)
+  openedAt            DateTime          @default(now()) @map("opened_at") @db.Timestamptz(6)
+  closedAt            DateTime?         @map("closed_at") @db.Timestamptz(6)
+  /// Saldo laci saat shift dibuka (= saldo aktual shift sebelumnya, OD-SHIFT-02).
+  openingCash         BigInt            @map("opening_cash")
+  hasVariance         Boolean           @default(false) @map("has_variance")
+  ownerReviewStatus   OwnerReviewStatus @default(NOT_REVIEWED) @map("owner_review_status")
+  reviewedByUserId    String?           @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt          DateTime?         @map("reviewed_at") @db.Timestamptz(6)
+  ownerReviewNote     String?           @map("owner_review_note")
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  business      Business           @relation(fields: [businessId], references: [id])
+  outlet        Outlet             @relation(fields: [outletId], references: [id])
+  cashier       User               @relation("ShiftCashier", fields: [cashierUserId], references: [id])
+  cashDrawer    OperationalAccount @relation(fields: [cashDrawerAccountId], references: [id])
+  reviewedBy    User?              @relation("ShiftReviewer", fields: [reviewedByUserId], references: [id])
+
+  transactions  Transaction[]
+  ledgerEntries LedgerEntry[]
+  closings      ShiftAccountClosing[]
+
+  @@index([businessId, outletId, openedAt])
+  @@index([cashierUserId, status])
+  @@map("shifts")
+}
+
+/// Hitungan saldo per rekening/kas saat shift ditutup. Selisih dibukukan lewat jurnal penyesuaian (OD-SHIFT-02).
+model ShiftAccountClosing {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shiftId               String   @map("shift_id") @db.Uuid
+  operationalAccountId  String   @map("operational_account_id") @db.Uuid
+  expectedBalance       BigInt   @map("expected_balance")
+  actualBalance         BigInt   @map("actual_balance")
+  /// actual - expected (negatif = kurang, positif = lebih).
+  variance              BigInt
+  note                  String?
+  adjustmentJournalId   String?  @map("adjustment_journal_id") @db.Uuid
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  shift              Shift              @relation(fields: [shiftId], references: [id])
+  operationalAccount OperationalAccount @relation(fields: [operationalAccountId], references: [id])
+  adjustmentJournal  JournalEntry?      @relation(fields: [adjustmentJournalId], references: [id])
+
+  @@unique([shiftId, operationalAccountId])
+  @@map("shift_account_closings")
+}
+
+// ───────────────────────── Transaksi ─────────────────────────
+
+model Transaction {
+  id                        String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId                String            @map("business_id") @db.Uuid
+  outletId                  String            @map("outlet_id") @db.Uuid
+  shiftId                   String            @map("shift_id") @db.Uuid
+  cashierUserId             String            @map("cashier_user_id") @db.Uuid
+  serviceTypeId             String            @map("service_type_id") @db.Uuid
+  transactionCode           String            @map("transaction_code")
+  idempotencyKey            String            @map("idempotency_key")
+  refNumber                 String?           @map("ref_number")
+  customerName              String?           @map("customer_name")
+  customerPhone             String?           @map("customer_phone")
+  destinationAccount        String?           @map("destination_account")
+  notes                     String?
+
+  principalAmount           BigInt            @map("principal_amount")
+  /// Fee standar saat transaksi dibuat (snapshot dari jenjang fee).
+  standardFee               BigInt            @map("standard_fee")
+  actualFee                 BigInt            @map("actual_fee")
+  /// true bila fee berbeda dari standar (termasuk Rp0); catatan wajib.
+  isSpecialFee              Boolean           @default(false) @map("is_special_fee")
+  specialFeeNote            String?           @map("special_fee_note")
+  feePaymentMethod          FeePaymentMethod? @map("fee_payment_method")
+
+  /// Rekening bank/digital yang terlibat pada nominal pokok.
+  principalAccountId        String            @map("principal_account_id") @db.Uuid
+  /// Laci kasir atau Kas Induk yang dipakai untuk sisi tunai nominal pokok.
+  cashAccountId             String            @map("cash_account_id") @db.Uuid
+  /// Akun tempat fee mendarat (null bila fee = 0).
+  feeAccountId              String?           @map("fee_account_id") @db.Uuid
+
+  status                    TransactionStatus @default(POSTED)
+  journalEntryId            String            @map("journal_entry_id") @db.Uuid
+  reversalJournalEntryId    String?           @map("reversal_journal_entry_id") @db.Uuid
+  reversedByUserId          String?           @map("reversed_by_user_id") @db.Uuid
+  reversedAt                DateTime?         @map("reversed_at") @db.Timestamptz(6)
+  reversalReason            String?           @map("reversal_reason")
+  /// Transaksi pengganti: menunjuk transaksi asal yang dibatalkan. Boleh banyak pengganti per asal (OD-TRX-01).
+  replacesTransactionId     String?           @map("replaces_transaction_id") @db.Uuid
+
+  /// Ditandai untuk ditinjau Owner (pengganti, fee khusus, dll).
+  needsReview               Boolean           @default(false) @map("needs_review")
+  reviewReason              String?           @map("review_reason")
+
+  occurredAt                DateTime          @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  createdAt                 DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  business          Business            @relation(fields: [businessId], references: [id])
+  outlet            Outlet              @relation(fields: [outletId], references: [id])
+  shift             Shift               @relation(fields: [shiftId], references: [id])
+  cashier           User                @relation("TransactionCashier", fields: [cashierUserId], references: [id])
+  serviceType       ServiceType         @relation(fields: [serviceTypeId], references: [id])
+  principalAccount  OperationalAccount  @relation("TxPrincipalAccount", fields: [principalAccountId], references: [id])
+  cashAccount       OperationalAccount  @relation("TxCashAccount", fields: [cashAccountId], references: [id])
+  feeAccount        OperationalAccount? @relation("TxFeeAccount", fields: [feeAccountId], references: [id])
+  journalEntry      JournalEntry        @relation("TxJournal", fields: [journalEntryId], references: [id])
+  reversalJournal   JournalEntry?       @relation("TxReversalJournal", fields: [reversalJournalEntryId], references: [id])
+  reversedBy        User?               @relation("TransactionReverser", fields: [reversedByUserId], references: [id])
+  replaces          Transaction?        @relation("TxReplacement", fields: [replacesTransactionId], references: [id])
+  replacements      Transaction[]       @relation("TxReplacement")
+
+  @@unique([businessId, transactionCode])
+  @@unique([businessId, idempotencyKey])
+  @@index([shiftId])
+  @@index([businessId, occurredAt])
+  @@index([businessId, status, occurredAt])
+  @@index([serviceTypeId])
+  @@index([replacesTransactionId])
+  @@map("transactions")
+}
+
+/// Pemindahan dana internal antar rekening/kas (mis. Kas Induk -> laci kasir).
+model AccountTransfer {
+  id                      String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId              String         @map("business_id") @db.Uuid
+  outletId                String         @map("outlet_id") @db.Uuid
+  transferNumber          String         @map("transfer_number")
+  sourceAccountId         String         @map("source_account_id") @db.Uuid
+  destinationAccountId    String         @map("destination_account_id") @db.Uuid
+  amount                  BigInt
+  notes                   String?
+  status                  TransferStatus @default(POSTED)
+  journalEntryId          String         @map("journal_entry_id") @db.Uuid
+  reversalJournalEntryId  String?        @map("reversal_journal_entry_id") @db.Uuid
+  reversedByUserId        String?        @map("reversed_by_user_id") @db.Uuid
+  reversedAt              DateTime?      @map("reversed_at") @db.Timestamptz(6)
+  idempotencyKey          String         @map("idempotency_key")
+  createdByUserId         String         @map("created_by_user_id") @db.Uuid
+  transferredAt           DateTime       @default(now()) @map("transferred_at") @db.Timestamptz(6)
+  createdAt               DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business          Business           @relation(fields: [businessId], references: [id])
+  outlet            Outlet             @relation(fields: [outletId], references: [id])
+  source            OperationalAccount @relation("TransferSource", fields: [sourceAccountId], references: [id])
+  destination       OperationalAccount @relation("TransferDestination", fields: [destinationAccountId], references: [id])
+  journalEntry      JournalEntry       @relation("TransferJournal", fields: [journalEntryId], references: [id])
+  reversalJournal   JournalEntry?      @relation("TransferReversalJournal", fields: [reversalJournalEntryId], references: [id])
+  createdBy         User               @relation("TransferCreator", fields: [createdByUserId], references: [id])
+  reversedBy        User?              @relation("TransferReverser", fields: [reversedByUserId], references: [id])
+
+  @@unique([businessId, transferNumber])
+  @@unique([businessId, idempotencyKey])
+  @@index([businessId, transferredAt])
+  @@map("account_transfers")
+}
+
+// ───────────────────────── Pendukung ─────────────────────────
+
+/// Penghitung nomor dokumen berurutan (mis. TRX-20261208-0001), diambil dengan row lock.
+model DocumentCounter {
+  businessId String   @map("business_id") @db.Uuid
+  counterKey String   @map("counter_key")
+  lastValue  Int      @default(0) @map("last_value")
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@id([businessId, counterKey])
+  @@map("document_counters")
+}
+
+/// Jejak audit: hanya boleh ditambah (append-only), dijaga trigger di SQL migrasi.
+model AuditLog {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId  String   @map("business_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String?  @map("entity_id")
+  oldValues   Json?    @map("old_values")
+  newValues   Json?    @map("new_values")
+  ipAddress   String?  @map("ip_address")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business  Business @relation(fields: [businessId], references: [id])
+  actorUser User?    @relation(fields: [actorUserId], references: [id])
+
+  @@index([businessId, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
