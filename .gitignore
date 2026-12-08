@@ -15,3 +15,6 @@ coverage/
 /evaluasi_ui_ux_pemantauan_shift.md
 /.agents/
 /docs/screenshots/
+
+# Cache hasil build TypeScript
+*.tsbuildinfo
