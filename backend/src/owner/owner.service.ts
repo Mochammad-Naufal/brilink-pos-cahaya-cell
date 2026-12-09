@@ -1,0 +1,393 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { appError, assertUuid } from '../common/app-error.js';
+import { writeAudit } from '../common/audit.js';
+import { OUTLET_TIME_ZONE } from '../common/ledger.js';
+import { DatabaseService } from '../database/database.service.js';
+import type { Actor } from '../settings/services.service.js';
+import { type DateRange, addDays, dayName, fmtDate, fmtDateTimeShort, fmtTime, inRangeSql, isoDate, previousRange, resolveRange, shortDay } from './owner.dates.js';
+import type { RangeQuery, ReviewShiftDto } from './owner.schemas.js';
+
+const n = (v: string | number | null | undefined) => Number(v ?? 0);
+const rp = (v: number) => `Rp${Math.abs(v).toLocaleString('id-ID')}`;
+/** Shift terbuka lebih dari ini dianggap terlambat ditutup. */
+const OVERDUE_HOURS = 16;
+
+type Category = 'transfer' | 'tarik_tunai' | 'setor_tunai' | 'pln' | 'bpjs' | 'pulsa' | 'qris';
+function categoryOf(name: string, flow: string): Category {
+  if (/tarik/i.test(name)) return 'tarik_tunai';
+  if (/setor/i.test(name)) return 'setor_tunai';
+  if (/pln|listrik/i.test(name)) return 'pln';
+  if (/bpjs/i.test(name)) return 'bpjs';
+  if (/pulsa|top.?up|e-?wallet/i.test(name)) return 'pulsa';
+  if (/qris/i.test(name)) return 'qris';
+  return flow === 'ACCOUNT_IN_CASH_OUT' ? 'tarik_tunai' : 'transfer';
+}
+const shiftLabel = (d: Date) => {
+  const h = Number(fmtTime(d).slice(0, 2));
+  return h < 11 ? 'Pagi' : h < 15 ? 'Siang' : h < 19 ? 'Sore' : 'Malam';
+};
+
+@Injectable()
+export class OwnerService {
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+
+  private async totals(businessId: string, r: DateRange, outletId: string | null) {
+    const { rows } = await this.db.query<{ cnt: string; vol: string; fee: string }>(
+      `SELECT count(*) cnt, COALESCE(sum(principal_amount), 0) vol, COALESCE(sum(actual_fee), 0) fee
+         FROM transactions t WHERE t.business_id = $1 AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 3)}
+          AND ($4::uuid IS NULL OR t.outlet_id = $4)`,
+      [businessId, r.from, r.to, outletId],
+    );
+    return { count: n(rows[0].cnt), volume: n(rows[0].vol), profit: n(rows[0].fee) };
+  }
+
+  private async series(businessId: string, days: number, outletId: string | null) {
+    const to = isoDate(new Date());
+    const from = addDays(to, -(days - 1));
+    const { rows } = await this.db.query<{ day: string; tx: string; vol: string; cashvol: string }>(
+      `SELECT to_char(d, 'YYYY-MM-DD') AS day, count(t.id) tx, COALESCE(sum(t.principal_amount), 0) vol,
+              COALESCE(sum(t.principal_amount) FILTER (WHERE s.fund_flow = 'ACCOUNT_IN_CASH_OUT'), 0) cashvol
+         FROM generate_series($2::date, $3::date, interval '1 day') d
+         LEFT JOIN transactions t ON t.business_id = $1 AND t.status = 'POSTED'
+              AND (t.occurred_at AT TIME ZONE '${OUTLET_TIME_ZONE}')::date = d::date AND ($4::uuid IS NULL OR t.outlet_id = $4)
+         LEFT JOIN service_types s ON s.id = t.service_type_id
+        GROUP BY d ORDER BY d`,
+      [businessId, from, to, outletId],
+    );
+    return rows.map((x) => ({
+      date: shortDay(x.day), dayLabel: dayName(x.day), volume: n(x.vol), txCount: n(x.tx),
+      // cashVolume = tarik tunai (uang keluar dari laci); digitalVolume = layanan yang diterima tunai (transfer, top up, tagihan).
+      cashVolume: n(x.cashvol), digitalVolume: n(x.vol) - n(x.cashvol),
+    }));
+  }
+
+  /** Ringkasan dashboard: gerai, KPI periode terpilih, grafik 7/30 hari, dan rekening operasional. */
+  async overview(actor: Actor, q: RangeQuery) {
+    const r = resolveRange(q);
+    const outletId = q.outletId ?? null;
+    const cur = await this.totals(actor.businessId, r, outletId);
+    const prev = await this.totals(actor.businessId, previousRange(r), outletId);
+    const growth = (a: number, b: number) => (b === 0 ? 0 : Math.round(((a - b) / b) * 1000) / 10);
+    const today = isoDate(new Date());
+
+    const outlets = await this.db.query<{ id: string; code: string; name: string; address: string | null; cash: string; digital: string; tx: string; vol: string; fee: string; cashier: string | null; opened_at: Date | null }>(
+      `SELECT o.id, o.code, o.name, o.address,
+              COALESCE((SELECT sum(current_balance) FROM operational_accounts a WHERE a.outlet_id = o.id AND a.category IN ('CASH_DRAWER', 'MAIN_CASH')), 0) cash,
+              COALESCE((SELECT sum(current_balance) FROM operational_accounts a WHERE a.outlet_id = o.id AND a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')), 0) digital,
+              (SELECT count(*) FROM transactions t WHERE t.outlet_id = o.id AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 2)}) tx,
+              (SELECT COALESCE(sum(principal_amount), 0) FROM transactions t WHERE t.outlet_id = o.id AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 2)}) vol,
+              (SELECT COALESCE(sum(actual_fee), 0) FROM transactions t WHERE t.outlet_id = o.id AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 2)}) fee,
+              (SELECT string_agg(u.full_name, ', ' ORDER BY s.opened_at) FROM shifts s JOIN users u ON u.id = s.cashier_user_id WHERE s.outlet_id = o.id AND s.status = 'OPEN') cashier,
+              (SELECT min(s.opened_at) FROM shifts s WHERE s.outlet_id = o.id AND s.status = 'OPEN') opened_at
+         FROM outlets o WHERE o.business_id = $1 AND o.is_active ORDER BY o.name`,
+      [actor.businessId, today],
+    );
+    const accounts = await this.db.query<{ id: string; name: string; institution_name: string | null; masked: string | null; balance: string; category: string; last_at: Date | null }>(
+      `SELECT a.id, a.name, a.institution_name, a.account_number_masked masked, a.current_balance balance, a.category,
+              (SELECT max(l.occurred_at) FROM ledger_entries l WHERE l.operational_account_id = a.id) last_at
+         FROM operational_accounts a WHERE a.business_id = $1 AND a.is_active AND a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')
+          AND ($2::uuid IS NULL OR a.outlet_id = $2) ORDER BY a.current_balance DESC, a.name`,
+      [actor.businessId, outletId],
+    );
+    const bal = await this.db.query<{ cash: string; digital: string }>(
+      `SELECT COALESCE(sum(current_balance) FILTER (WHERE category IN ('CASH_DRAWER', 'MAIN_CASH')), 0) cash,
+              COALESCE(sum(current_balance) FILTER (WHERE category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')), 0) digital
+         FROM operational_accounts WHERE business_id = $1 AND ($2::uuid IS NULL OR outlet_id = $2)`,
+      [actor.businessId, outletId],
+    );
+    return {
+      range: r,
+      outlets: outlets.rows.map((o) => ({
+        id: o.id, name: o.name, code: o.code, address: o.address ?? '',
+        cashBalance: n(o.cash), digitalBalance: n(o.digital),
+        todayTxCount: n(o.tx), todayVolume: n(o.vol), todayProfit: n(o.fee),
+        activeCashier: o.cashier ?? 'Tidak ada shift aktif',
+        shiftStatus: !o.opened_at ? 'closed' : Date.now() - o.opened_at.getTime() > OVERDUE_HOURS * 3_600_000 ? 'overdue' : 'open',
+      })),
+      kpis: {
+        cashBalance: n(bal.rows[0].cash), digitalBalance: n(bal.rows[0].digital),
+        totalTransactions: cur.count, totalVolume: cur.volume, estimatedProfit: cur.profit,
+        // Batas kas laci belum bisa diatur Owner; nilai tetap sementara.
+        cashLimit: 50_000_000,
+        growthTx: growth(cur.count, prev.count), growthProfit: growth(cur.profit, prev.profit),
+      },
+      performance7: await this.series(actor.businessId, 7, outletId),
+      performance30: await this.series(actor.businessId, 30, outletId),
+      accounts: accounts.rows.map((a, i) => ({
+        id: a.id, bankName: a.institution_name ?? a.name, accountType: a.name,
+        maskedNumber: a.masked ?? '—', fullNumber: a.masked ?? '—',
+        balance: n(a.balance), isPrimary: i === 0, status: 'connected' as const,
+        lastSync: a.last_at ? `Mutasi terakhir ${fmtDateTimeShort(a.last_at)}` : 'Belum ada mutasi',
+      })),
+    };
+  }
+
+  /** Daftar transaksi pada rentang terpilih (terbaru dulu), bentuk sesuai tampilan Owner. */
+  async transactions(actor: Actor, q: RangeQuery) {
+    const r = resolveRange(q);
+    const { rows } = await this.db.query<{
+      id: string; code: string; occurred_at: Date; service_name: string; fund_flow: string; cashier_name: string; username: string;
+      outlet_id: string; outlet_name: string; principal: string; standard_fee: string; actual_fee: string; special: boolean; special_note: string | null;
+      fee_method: 'CASH' | 'TRANSFER' | null; customer_name: string | null; customer_phone: string | null; destination: string | null; notes: string | null; ref: string | null;
+      status: 'POSTED' | 'REVERSED'; needs_review: boolean; review_reason: string | null; account_id: string; account_name: string; cash_name: string;
+    }>(
+      `SELECT t.id, t.transaction_code code, t.occurred_at, s.name service_name, s.fund_flow, u.full_name cashier_name, u.username,
+              o.id outlet_id, o.name outlet_name, t.principal_amount principal, t.standard_fee, t.actual_fee, t.is_special_fee special,
+              t.special_fee_note special_note, t.fee_payment_method fee_method, t.customer_name, t.customer_phone, t.destination_account destination,
+              t.notes, t.ref_number ref, t.status, t.needs_review, t.review_reason, pa.id account_id, pa.name account_name, ca.name cash_name
+         FROM transactions t
+         JOIN service_types s ON s.id = t.service_type_id JOIN users u ON u.id = t.cashier_user_id JOIN outlets o ON o.id = t.outlet_id
+         JOIN operational_accounts pa ON pa.id = t.principal_account_id JOIN operational_accounts ca ON ca.id = t.cash_account_id
+        WHERE t.business_id = $1 AND ${inRangeSql('t.occurred_at', 2, 3)} AND ($4::uuid IS NULL OR t.outlet_id = $4)
+        ORDER BY t.occurred_at DESC, t.id LIMIT 2000`,
+      [actor.businessId, r.from, r.to, q.outletId ?? null],
+    );
+    return rows.map((t) => {
+      const P = n(t.principal);
+      const F = n(t.actual_fee);
+      const cashFee = t.fee_method === 'CASH' ? F : 0;
+      const bankFee = t.fee_method === 'TRANSFER' ? F : 0;
+      const cashOut = t.fund_flow === 'ACCOUNT_IN_CASH_OUT';
+      const cashDelta = (cashOut ? -P : P) + cashFee;
+      const bankDelta = (cashOut ? P : -P) + bankFee;
+      const flow = cashOut
+        ? `Uang tunai Rp${P.toLocaleString('id-ID')} keluar dari ${t.cash_name}, saldo ${t.account_name} bertambah Rp${P.toLocaleString('id-ID')}.`
+        : `Uang tunai Rp${P.toLocaleString('id-ID')} masuk ke ${t.cash_name}, saldo ${t.account_name} berkurang Rp${P.toLocaleString('id-ID')}.`;
+      const feeText = F > 0 ? ` Fee Rp${F.toLocaleString('id-ID')} dibayar ${t.fee_method === 'CASH' ? 'tunai ke laci kasir' : 'lewat transfer ke rekening'}.` : '';
+      const special = t.special;
+      return {
+        id: t.id,
+        refNumber: t.code,
+        timestamp: fmtTime(t.occurred_at),
+        date: fmtDate(t.occurred_at),
+        timeExact: fmtTime(t.occurred_at, true),
+        serviceName: t.service_name,
+        category: categoryOf(t.service_name, t.fund_flow),
+        cashierName: t.cashier_name,
+        outletId: t.outlet_id,
+        outletName: t.outlet_name,
+        amount: P,
+        fee: F,
+        status: t.status === 'POSTED' ? 'sukses' : 'gagal',
+        customerName: t.customer_name ?? undefined,
+        customerPhone: t.customer_phone ?? undefined,
+        destinationAccount: t.destination ?? undefined,
+        operationalAccountId: t.account_id,
+        operationalAccountName: t.account_name,
+        sourceAccount: t.cash_name,
+        notes: [t.notes, t.ref ? `Ref: ${t.ref}` : null].filter(Boolean).join(' · ') || undefined,
+        needsAudit: t.needs_review || special,
+        auditReason: special ? `Fee khusus Rp${F.toLocaleString('id-ID')} (standar Rp${n(t.standard_fee).toLocaleString('id-ID')}): ${t.special_note ?? '-'}` : (t.review_reason ?? undefined),
+        accountingImpact: { cashDrawerDelta: cashDelta, bankBalanceDelta: bankDelta, feeIncome: F, flowDescription: flow + feeText },
+        activityLogs: [{ time: fmtTime(t.occurred_at, true), actor: t.cashier_name, role: 'Kasir', action: `Mencatat ${t.service_name} (${t.code})` }],
+      };
+    });
+  }
+
+  /** Riwayat shift pada rentang terpilih (berdasarkan waktu buka) dengan hasil hitung saat tutup. */
+  async shifts(actor: Actor, q: RangeQuery) {
+    const r = resolveRange(q);
+    const { rows } = await this.db.query<{
+      id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date; closed_at: Date | null;
+      status: 'OPEN' | 'CLOSED'; opening_cash: string; has_variance: boolean; review: string; review_note: string | null;
+      drawer_balance: string; cash_in: string; cash_out: string; drawer_expected: string | null; drawer_actual: string | null; total_variance: string | null;
+      notes: string | null;
+    }>(
+      `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at, s.closed_at, s.status, s.opening_cash,
+              s.has_variance, s.owner_review_status review, s.owner_review_note review_note, d.current_balance drawer_balance,
+              COALESCE((SELECT sum(l.amount) FROM ledger_entries l WHERE l.shift_id = s.id AND l.operational_account_id = s.cash_drawer_account_id AND l.side = 'DEBIT'), 0) cash_in,
+              COALESCE((SELECT sum(l.amount) FROM ledger_entries l WHERE l.shift_id = s.id AND l.operational_account_id = s.cash_drawer_account_id AND l.side = 'CREDIT'), 0) cash_out,
+              dc.expected_balance drawer_expected, dc.actual_balance drawer_actual,
+              (SELECT sum(c.variance) FROM shift_account_closings c WHERE c.shift_id = s.id) total_variance,
+              (SELECT string_agg(a.name || ': ' || CASE WHEN c.variance < 0 THEN 'kurang ' ELSE 'lebih ' END || abs(c.variance)::text || COALESCE(' (' || c.note || ')', ''), '; ' ORDER BY a.name)
+                 FROM shift_account_closings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id AND c.variance <> 0) notes
+         FROM shifts s JOIN users u ON u.id = s.cashier_user_id JOIN outlets o ON o.id = s.outlet_id
+         JOIN operational_accounts d ON d.id = s.cash_drawer_account_id
+         LEFT JOIN shift_account_closings dc ON dc.shift_id = s.id AND dc.operational_account_id = s.cash_drawer_account_id
+        WHERE s.business_id = $1 AND ${inRangeSql('s.opened_at', 2, 3)} AND ($4::uuid IS NULL OR s.outlet_id = $4)
+        ORDER BY s.opened_at DESC, s.id LIMIT 500`,
+      [actor.businessId, r.from, r.to, q.outletId ?? null],
+    );
+    return rows.map((s) => {
+      const open = s.status === 'OPEN';
+      const overdue = open && Date.now() - s.opened_at.getTime() > OVERDUE_HOURS * 3_600_000;
+      const totalVar = n(s.total_variance);
+      const variance = s.drawer_actual === null ? null : n(s.drawer_actual) - n(s.drawer_expected);
+      return {
+        id: s.id,
+        outletId: s.outlet_id,
+        outletName: s.outlet_name,
+        shiftName: `Shift ${shiftLabel(s.opened_at)} (${fmtTime(s.opened_at).replace(' WIB', '')} - ${s.closed_at ? fmtTime(s.closed_at).replace(' WIB', '') : 'berjalan'})`,
+        cashierName: s.cashier_name,
+        cashierCode: s.username,
+        date: fmtDate(s.opened_at),
+        startTime: fmtTime(s.opened_at),
+        endTime: s.closed_at ? fmtTime(s.closed_at) : 'Berjalan',
+        startingCash: n(s.opening_cash),
+        cashIn: n(s.cash_in),
+        cashOut: n(s.cash_out),
+        systemCash: open ? n(s.drawer_balance) : n(s.drawer_expected),
+        actualCash: s.drawer_actual === null ? null : n(s.drawer_actual),
+        variance,
+        status: overdue ? 'overdue' : open ? 'open' : 'closed',
+        reconciliationStatus: open ? 'pending' : totalVar < 0 ? 'shortage' : totalVar > 0 ? 'overage' : 'balanced',
+        notes: s.notes ? `Selisih — ${s.notes}` : s.review_note ?? undefined,
+        hasVariance: s.has_variance,
+        ownerReviewStatus: s.review,
+      };
+    });
+  }
+
+  /** Mutasi rekening bank/digital (buku besar) pada rentang terpilih. */
+  async mutations(actor: Actor, q: RangeQuery) {
+    const r = resolveRange(q);
+    const { rows } = await this.db.query<{
+      id: string; outlet_id: string; account_id: string; account_name: string; occurred_at: Date; journal_number: string; description: string | null;
+      source_type: string; side: 'DEBIT' | 'CREDIT'; amount: string; running: string | null;
+    }>(
+      `SELECT l.id, a.outlet_id, a.id account_id, a.name account_name, l.occurred_at, j.journal_number, COALESCE(l.description, j.description) description,
+              j.source_type, l.side, l.amount, l.running_balance_after running
+         FROM ledger_entries l JOIN operational_accounts a ON a.id = l.operational_account_id JOIN journal_entries j ON j.id = l.journal_entry_id
+        WHERE l.business_id = $1 AND a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT') AND ${inRangeSql('l.occurred_at', 2, 3)}
+          AND ($4::uuid IS NULL OR a.outlet_id = $4)
+        ORDER BY l.seq DESC LIMIT 1000`,
+      [actor.businessId, r.from, r.to, q.outletId ?? null],
+    );
+    const CHANNEL: Record<string, string> = { TRANSACTION: 'Transaksi kasir', OPENING_BALANCE: 'Saldo awal', SHIFT_VARIANCE: 'Selisih tutup shift' };
+    return rows.map((m) => ({
+      id: m.id, outletId: m.outlet_id, accountId: m.account_id, accountName: m.account_name,
+      timestamp: fmtDateTimeShort(m.occurred_at), refNumber: m.journal_number, description: m.description ?? '-',
+      channel: CHANNEL[m.source_type] ?? m.source_type,
+      // Sisi debit pada akun aset menambah saldo, ditampilkan sebagai "credit" (uang masuk) seperti mutasi bank.
+      type: m.side === 'DEBIT' ? 'credit' : 'debit',
+      amount: n(m.amount), runningBalance: n(m.running),
+    }));
+  }
+
+  /** Hal yang perlu dilihat Owner sekarang: selisih belum ditinjau, shift terlambat, shift aktif, dan fee khusus hari ini. */
+  async attention(actor: Actor, outletId: string | null) {
+    const variance = await this.db.query<{
+      id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date; closed_at: Date | null;
+      review: string; review_note: string | null; total_variance: string; expected: string | null; actual: string | null; detail: string | null;
+    }>(
+      `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at, s.closed_at,
+              s.owner_review_status review, s.owner_review_note review_note,
+              (SELECT sum(c.variance) FROM shift_account_closings c WHERE c.shift_id = s.id) total_variance,
+              dc.expected_balance expected, dc.actual_balance actual,
+              (SELECT string_agg(a.name || ' ' || CASE WHEN c.variance < 0 THEN 'kurang ' ELSE 'lebih ' END || abs(c.variance)::text, ', ' ORDER BY a.name)
+                 FROM shift_account_closings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id AND c.variance <> 0) detail
+         FROM shifts s JOIN users u ON u.id = s.cashier_user_id JOIN outlets o ON o.id = s.outlet_id
+         LEFT JOIN shift_account_closings dc ON dc.shift_id = s.id AND dc.operational_account_id = s.cash_drawer_account_id
+        WHERE s.business_id = $1 AND s.status = 'CLOSED' AND s.has_variance AND s.owner_review_status <> 'RESOLVED'
+          AND ($2::uuid IS NULL OR s.outlet_id = $2)
+        ORDER BY s.closed_at DESC LIMIT 50`,
+      [actor.businessId, outletId],
+    );
+    const open = await this.db.query<{ id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date; balance: string }>(
+      `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at, d.current_balance balance
+         FROM shifts s JOIN users u ON u.id = s.cashier_user_id JOIN outlets o ON o.id = s.outlet_id JOIN operational_accounts d ON d.id = s.cash_drawer_account_id
+        WHERE s.business_id = $1 AND s.status = 'OPEN' AND ($2::uuid IS NULL OR s.outlet_id = $2) ORDER BY s.opened_at`,
+      [actor.businessId, outletId],
+    );
+    const today = isoDate(new Date());
+    const special = await this.db.query<{ id: string; code: string; service_name: string; cashier_name: string; standard_fee: string; actual_fee: string; note: string | null; occurred_at: Date; outlet_id: string; outlet_name: string; principal: string }>(
+      `SELECT t.id, t.transaction_code code, s.name service_name, u.full_name cashier_name, t.standard_fee, t.actual_fee, t.special_fee_note note, t.occurred_at,
+              o.id outlet_id, o.name outlet_name, t.principal_amount principal
+         FROM transactions t JOIN service_types s ON s.id = t.service_type_id JOIN users u ON u.id = t.cashier_user_id JOIN outlets o ON o.id = t.outlet_id
+        WHERE t.business_id = $1 AND t.status = 'POSTED' AND t.is_special_fee AND ${inRangeSql('t.occurred_at', 2, 2)} AND ($3::uuid IS NULL OR t.outlet_id = $3)
+        ORDER BY t.occurred_at DESC LIMIT 50`,
+      [actor.businessId, today, outletId],
+    );
+
+    const actionItems = variance.rows.map((v) => {
+      // amount/variance = total selisih semua rekening yang dihitung; systemCash/actualCash = hitungan laci kasir.
+      const sys = n(v.expected);
+      const act = n(v.actual);
+      const diff = n(v.total_variance);
+      return {
+        id: `var-${v.id}`,
+        type: 'cash_variance' as const,
+        title: 'Selisih saat tutup shift',
+        description: `${v.cashier_name} menutup shift dengan selisih ${diff < 0 ? 'kurang' : 'lebih'} ${rp(diff)}. ${v.detail ?? ''}`.trim(),
+        cashierName: v.cashier_name,
+        cashierCode: v.username,
+        outletId: v.outlet_id,
+        outletName: v.outlet_name,
+        severity: Math.abs(diff) >= 100_000 ? ('high' as const) : Math.abs(diff) >= 20_000 ? ('medium' as const) : ('low' as const),
+        status: v.review === 'NOT_REVIEWED' ? ('pending' as const) : ('investigated' as const),
+        submittedAt: v.closed_at ? fmtDateTimeShort(v.closed_at) : '-',
+        shiftName: `Shift ${shiftLabel(v.opened_at)}`,
+        amount: diff, variance: diff, systemCash: sys, actualCash: act,
+        reason: v.review_note ?? v.detail ?? undefined,
+        targetNavigation: 'reports' as const,
+        contextPayload: { targetTab: 'shifts', statusFilter: 'discrepancy', shiftId: v.id },
+      };
+    });
+
+    const attentionItems = [
+      ...actionItems.filter((a) => a.status === 'pending').map((a) => ({
+        id: `att-${a.id}`, type: 'reconciliation' as const, title: `Selisih ${rp(a.variance)} (${a.variance < 0 ? 'kurang' : 'lebih'})`,
+        description: a.description, outletId: a.outletId, outletName: a.outletName, amount: a.variance,
+        severity: a.severity, actionLabel: 'Tinjau selisih', resolved: false, timestamp: a.submittedAt,
+      })),
+      ...open.rows.filter((s) => Date.now() - s.opened_at.getTime() > OVERDUE_HOURS * 3_600_000).map((s) => ({
+        id: `att-open-${s.id}`, type: 'shift' as const, title: 'Shift belum ditutup',
+        description: `Shift ${s.cashier_name} dibuka sejak ${fmtDateTimeShort(s.opened_at)} dan belum ditutup.`,
+        outletId: s.outlet_id, outletName: s.outlet_name, severity: 'high' as const, actionLabel: 'Lihat shift', resolved: false, timestamp: fmtTime(s.opened_at),
+      })),
+    ];
+
+    const monitoringItems = [
+      ...open.rows.map((s) => ({
+        id: `mon-shift-${s.id}`, type: 'shift_status' as const,
+        title: `Shift aktif: ${s.cashier_name}`,
+        description: `${s.cashier_name} memegang laci kas (saldo ${rp(n(s.balance))}) sejak ${fmtTime(s.opened_at)}.`,
+        cashierName: s.cashier_name, outletId: s.outlet_id, outletName: s.outlet_name, amount: n(s.balance),
+        severity: 'info' as const, timestamp: `Sejak ${fmtTime(s.opened_at)}`, resolved: false,
+        shiftInfo: { shiftName: `Shift ${shiftLabel(s.opened_at)}`, cashierName: s.cashier_name, checkInTime: fmtTime(s.opened_at), cashDrawerAmount: n(s.balance), custodyStatus: 'Aktif menjaga uang fisik laci' },
+        targetNavigation: 'cashiers' as const, contextPayload: { targetTab: 'cashiers', cashierName: s.cashier_name },
+      })),
+      ...(special.rows.length > 0
+        ? [{
+            id: 'mon-special-fee', type: 'special_fee_tx' as const,
+            title: `Transaksi dengan fee khusus (${special.rows.length})`,
+            description: `Hari ini ada ${special.rows.length} transaksi dengan fee berbeda dari tarif standar.`,
+            outletId: special.rows[0].outlet_id, outletName: special.rows[0].outlet_name, count: special.rows.length,
+            amount: special.rows.reduce((a, x) => a + (n(x.actual_fee) - n(x.standard_fee)), 0),
+            severity: 'info' as const, timestamp: 'Hari ini', resolved: false,
+            specialFeeList: special.rows.map((x) => ({
+              id: x.id, txRef: x.code, serviceName: `${x.service_name} Rp${n(x.principal).toLocaleString('id-ID')}`, cashierName: x.cashier_name,
+              defaultFee: n(x.standard_fee), customFee: n(x.actual_fee), difference: n(x.actual_fee) - n(x.standard_fee),
+              reason: x.note ?? '-', timestamp: fmtTime(x.occurred_at),
+            })),
+            targetNavigation: 'transactions' as const, contextPayload: { onlyNeedsAudit: true },
+          }]
+        : []),
+    ];
+
+    return { attentionItems, actionItems, monitoringItems };
+  }
+
+  /** Owner menandai selisih shift sudah ditinjau (tetap dipantau) atau selesai. Tanpa persetujuan: pembukuan tidak berubah. */
+  async reviewShift(actor: Actor, shiftId: string, dto: ReviewShiftDto) {
+    assertUuid(shiftId, 'Shift tidak valid.');
+    await this.db.transaction(async (tx) => {
+      const { rows } = await tx.query<{ status: string; has_variance: boolean; owner_review_status: string }>(
+        `SELECT status, has_variance, owner_review_status FROM shifts WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+        [shiftId, actor.businessId],
+      );
+      if (!rows[0]) throw appError(404, 'SHIFT_NOT_FOUND', 'Shift tidak ditemukan.');
+      if (rows[0].status !== 'CLOSED') throw appError(409, 'SHIFT_NOT_CLOSED', 'Shift yang masih berjalan belum bisa ditinjau.');
+      await tx.query(
+        `UPDATE shifts SET owner_review_status = $3::"OwnerReviewStatus", reviewed_by_user_id = $4, reviewed_at = now(), owner_review_note = $5, updated_at = now()
+          WHERE id = $1 AND business_id = $2`,
+        [shiftId, actor.businessId, dto.status, actor.userId, dto.note?.trim() || null],
+      );
+      await writeAudit(tx, {
+        ...actor, actorUserId: actor.userId, action: 'shift.review', entityType: 'shift', entityId: shiftId,
+        oldValues: { ownerReviewStatus: rows[0].owner_review_status }, newValues: { ownerReviewStatus: dto.status, note: dto.note?.trim() || null },
+      });
+    });
+    return { id: shiftId, ownerReviewStatus: dto.status };
+  }
+}

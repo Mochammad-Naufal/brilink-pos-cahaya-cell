@@ -1,0 +1,51 @@
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import { Roles } from '../auth/auth.decorators.js';
+import type { AuthedRequest } from '../auth/auth.guard.js';
+import { appError } from '../common/app-error.js';
+import type { Actor } from '../settings/services.service.js';
+import { OwnerService } from './owner.service.js';
+import { type RangeQuery, type ReviewShiftDto, rangeQuerySchema, reviewShiftSchema } from './owner.schemas.js';
+
+const actorOf = (req: Request): Actor => {
+  const auth = (req as AuthedRequest).auth!;
+  return { userId: auth.userId, businessId: auth.businessId, ip: req.ip };
+};
+const parseRange = (query: Record<string, unknown>): RangeQuery => {
+  const r = rangeQuerySchema.safeParse(query);
+  if (!r.success) throw appError(400, 'VALIDATION_ERROR', r.error.issues[0]?.message ?? 'Parameter tidak valid.');
+  return r.data;
+};
+
+/** Pemantauan dan laporan khusus Owner. */
+@Roles('OWNER')
+@Controller('owner')
+export class OwnerController {
+  constructor(@Inject(OwnerService) private readonly owner: OwnerService) {}
+
+  @Get('overview')
+  overview(@Query() query: Record<string, unknown>, @Req() req: Request) {
+    return this.owner.overview(actorOf(req), parseRange(query));
+  }
+  @Get('transactions')
+  transactions(@Query() query: Record<string, unknown>, @Req() req: Request) {
+    return this.owner.transactions(actorOf(req), parseRange(query));
+  }
+  @Get('shifts')
+  shifts(@Query() query: Record<string, unknown>, @Req() req: Request) {
+    return this.owner.shifts(actorOf(req), parseRange(query));
+  }
+  @Get('mutations')
+  mutations(@Query() query: Record<string, unknown>, @Req() req: Request) {
+    return this.owner.mutations(actorOf(req), parseRange(query));
+  }
+  @Get('attention')
+  attention(@Query() query: Record<string, unknown>, @Req() req: Request) {
+    return this.owner.attention(actorOf(req), parseRange(query).outletId ?? null);
+  }
+  @Patch('shifts/:id/review')
+  @HttpCode(200)
+  review(@Param('id') id: string, @Body({ schema: reviewShiftSchema }) body: ReviewShiftDto, @Req() req: Request) {
+    return this.owner.reviewShift(actorOf(req), id, body);
+  }
+}
