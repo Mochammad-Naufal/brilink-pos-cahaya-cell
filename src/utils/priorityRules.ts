@@ -87,6 +87,16 @@ export function evaluateActionPriority(
     // Urgensi: TINGGI (Dampak langsung kerugian kas & rekonsiliasi harian)
     // -----------------------------------------------------------------
     case 'cash_variance': {
+      if (item.closeType === 'AUTO') {
+        return {
+          severity: 'high',
+          priorityWeight: 3,
+          label: 'Tinggi',
+          conditionSummary: 'Kasir tidak menutup shift sampai batas waktu',
+          urgencyReason: `${item.shiftName || 'Shift'} ditutup otomatis oleh sistem karena kasir tidak menutupnya. Kas laci belum dihitung fisik, jadi kekurangan atau kelebihan uang belum diketahui. Hitung kas laci dan tinjau.`,
+          factors: { category: 'Shift Lupa Ditutup' },
+        };
+      }
       const variance = item.variance ?? item.amount ?? 0;
       const formattedVariance = formatIDR(Math.abs(variance));
       const varianceDirection = variance < 0 ? 'kekurangan fisik kas' : 'kelebihan fisik kas';

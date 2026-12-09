@@ -1,0 +1,36 @@
+import { apiJson } from '../auth/api.ts';
+
+export interface ShiftTemplate { id: string; name: string; startTime: string; endTime: string; crossesMidnight: boolean; isActive: boolean }
+export type AssignmentStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'WAITING' | 'UPCOMING';
+export interface Assignment {
+  id: string; cashierUserId: string; cashierName: string; username: string; name: string; workDate: string;
+  startAt: string; endAt: string; source: 'SCHEDULE' | 'AD_HOC'; note: string | null; status: AssignmentStatus;
+  checkedInAt: string | null; lateMinutes: number; shiftId: string | null; shiftStatus: 'OPEN' | 'CLOSED' | null; closeType: 'MANUAL' | 'AUTO' | null;
+}
+export interface AttendanceSummary { cashierUserId: string; cashierName: string; scheduled: number; present: number; late: number; absent: number; totalLateMinutes: number }
+
+export const scheduleApi = {
+  templates: () => apiJson<ShiftTemplate[]>('/owner/shift-templates'),
+  createTemplate: (b: { name: string; startTime: string; endTime: string }) => apiJson<ShiftTemplate>('/owner/shift-templates', { method: 'POST', body: b }),
+  updateTemplate: (id: string, b: Partial<{ name: string; startTime: string; endTime: string; isActive: boolean }>) =>
+    apiJson<ShiftTemplate>(`/owner/shift-templates/${id}`, { method: 'PATCH', body: b }),
+  schedule: (from: string, to: string) => apiJson<{ assignments: Assignment[] }>(`/owner/schedule?from=${from}&to=${to}`),
+  assign: (b: { cashierUserId: string; templateId: string; dates: string[] }) =>
+    apiJson<{ created: number }>('/owner/schedule/assignments', { method: 'POST', body: b }),
+  cancel: (id: string) => apiJson<{ id: string }>(`/owner/schedule/assignments/${id}`, { method: 'DELETE' }),
+  adHoc: (b: { cashierUserId: string; durationMinutes: number; note: string }) =>
+    apiJson<{ id: string; startAt: string; endAt: string }>('/owner/schedule/ad-hoc', { method: 'POST', body: b }),
+  attendance: (from: string, to: string, cashierUserId?: string) =>
+    apiJson<{ items: Assignment[]; summary: AttendanceSummary[] }>(`/owner/attendance?from=${from}&to=${to}${cashierUserId ? `&cashierUserId=${cashierUserId}` : ''}`),
+};
+
+export const STATUS_LABEL: Record<AssignmentStatus, string> = { PRESENT: 'Hadir', LATE: 'Telat', ABSENT: 'Tidak hadir', WAITING: 'Menunggu absen', UPCOMING: 'Mendatang' };
+export const STATUS_CLS: Record<AssignmentStatus, string> = {
+  PRESENT: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  LATE: 'bg-amber-50 text-amber-700 border-amber-200',
+  ABSENT: 'bg-red-50 text-red-700 border-red-200',
+  WAITING: 'bg-sky-50 text-sky-700 border-sky-200',
+  UPCOMING: 'bg-slate-50 text-slate-600 border-slate-200',
+};
+/** "07.00" (Jakarta) dari ISO. */
+export const hm = (iso: string) => new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jakarta' });

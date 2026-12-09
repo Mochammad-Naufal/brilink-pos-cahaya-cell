@@ -377,7 +377,7 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({ item, onOpenDetail }) =
   };
 
   const IconComp = typeConfig[item.type]?.icon || AlertCircle;
-  const typeLabel = typeConfig[item.type]?.label || 'Tindakan';
+  const typeLabel = item.closeType === 'AUTO' ? 'Lupa Tutup Shift' : typeConfig[item.type]?.label || 'Tindakan';
 
   return (
     <div
@@ -417,7 +417,7 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({ item, onOpenDetail }) =
             {formatIDR(item.requestedAmount)}
           </span>
         )}
-        {item.variance !== undefined && (
+        {item.variance !== undefined && item.closeType !== 'AUTO' && (
           <span className="text-xs sm:text-[13px] font-extrabold text-rose-600 tabular-nums whitespace-nowrap shrink-0">
             {formatIDR(item.variance)}
           </span>
@@ -842,7 +842,16 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
           </div>
         )}
 
-        {item.type === 'cash_variance' && (
+        {item.type === 'cash_variance' && item.closeType === 'AUTO' && (
+          <div className="space-y-3">
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1.5">
+              <div className="font-bold">Shift ditutup otomatis oleh sistem</div>
+              <p>Kasir tidak menutup shift sampai batas waktu setelah jadwalnya berakhir. Tidak ada hitung kas fisik, jadi saldo laci tercatat menurut sistem dan tidak ada jurnal selisih.</p>
+              <p>Hitung uang di laci kasir ini, lalu bandingkan dengan saldo sistem di Laporan Kas. Tandai "selesai" setelah ditindaklanjuti.</p>
+            </div>
+          </div>
+        )}
+        {item.type === 'cash_variance' && item.closeType !== 'AUTO' && (
           <div className="space-y-3">
             <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-200">
               <div className="text-xs font-bold text-rose-900 mb-2">
@@ -1262,7 +1271,7 @@ const ActionsListModal: React.FC<ActionsListModalProps> = ({
                             {formatIDR(item.requestedAmount)}
                           </span>
                         )}
-                        {item.variance !== undefined && (
+                        {item.variance !== undefined && item.closeType !== 'AUTO' && (
                           <span className="text-xs sm:text-sm font-extrabold text-rose-600 tabular-nums">
                             {formatIDR(item.variance)}
                           </span>

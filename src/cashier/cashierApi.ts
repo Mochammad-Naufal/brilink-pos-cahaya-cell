@@ -1,10 +1,24 @@
 import { apiJson } from '../auth/api.ts';
+import type { Assignment } from '../schedule/scheduleApi.ts';
 import type { FeeTier, FundFlow } from '../settings/settingsApi.ts';
 
 export interface ShiftState {
-  shift: { id: string; openedAt: string; openingCash: number } | null;
+  shift: {
+    id: string; openedAt: string; openingCash: number;
+    /** Jadwal yang dipakai membuka shift; autoCloseAt = batas penutupan otomatis bila kasir lupa menutup. */
+    assignment: { name: string; startAt: string; endAt: string; autoCloseAt: string } | null;
+  } | null;
   drawer: { id: string; name: string; balance: number };
   summary: { transactionCount: number; totalPrincipal: number; totalFee: number; specialFeeCount: number } | null;
+  /** Shift sebelumnya ditutup otomatis oleh sistem (kasir lupa menutup) dan belum ada shift baru. */
+  recentAutoClose: { shiftId: string; closedAt: string } | null;
+}
+export interface MySchedule {
+  canOpen: boolean;
+  assignment: { id: string; name: string; startAt: string; endAt: string; lateMinutes: number } | null;
+  reason: { code: string; message: string } | null;
+  next: { name: string; startAt: string; endAt: string; opensAt: string } | null;
+  upcoming: Assignment[];
 }
 export interface CashierOptions {
   services: { id: string; name: string; fundFlow: FundFlow; feeFollowsPrincipalAccount: boolean; tiers: FeeTier[] }[];
@@ -31,6 +45,7 @@ export interface CloseResult {
 
 export const cashierApi = {
   shift: () => apiJson<ShiftState>('/cashier/shift'),
+  schedule: () => apiJson<MySchedule>('/cashier/schedule'),
   openShift: () => apiJson<ShiftState>('/cashier/shift/open', { method: 'POST' }),
   options: () => apiJson<CashierOptions>('/cashier/options'),
   create: (b: CreateTransactionBody) =>

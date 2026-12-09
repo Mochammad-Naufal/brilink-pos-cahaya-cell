@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '../auth/api.ts';
 
 export const rupiah = (n: number) => `Rp${n.toLocaleString('id-ID')}`;
@@ -47,9 +47,11 @@ export function MoneyInput({ value, onChange, disabled, placeholder }: { value: 
 export function useLoad<T>(fn: () => Promise<T>, refreshKey = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const latest = useRef(fn); // selalu memakai fungsi terbaru (mis. rentang tanggal yang berubah)
+  latest.current = fn;
   const reload = useCallback(async () => {
     try {
-      setData(await fn());
+      setData(await latest.current());
       setError(null);
     } catch (e) {
       setError(errorText(e));

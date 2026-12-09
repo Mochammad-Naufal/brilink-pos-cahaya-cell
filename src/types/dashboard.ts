@@ -186,6 +186,8 @@ export interface OwnerActionItem {
   actualCash?: number;
   variance?: number;
   shiftName?: string;
+  /** AUTO = kasir lupa menutup shift; sistem menutupnya otomatis tanpa hitung kas fisik. */
+  closeType?: 'MANUAL' | 'AUTO';
   expenseCategory?: string;
   urgencyReason?: string;
   targetNavigation?: 'transactions' | 'reports' | 'cashiers' | 'finance';
