@@ -177,7 +177,7 @@ describe.skipIf(!url)('Pengaturan master data (e2e)', () => {
       const { rows: codes } = await pool.query(
         `SELECT c.code FROM operational_accounts a JOIN chart_of_accounts c ON c.id = a.coa_account_id WHERE a.id = ANY($1::uuid[])`, [ids]);
       expect(new Set(codes.map((r) => r.code)).size).toBe(4); // tidak ada kode akun pembukuan kembar
-      expect(codes.every((r) => /^11\d{2,}$/.test(r.code))).toBe(true);
+      expect(codes.every((r) => /^\d{4,}$/.test(r.code))).toBe(true);
     });
 
     it('nama rekening kembar 409; saldo awal negatif/pecahan/kategori kas ditolak 400', async () => {

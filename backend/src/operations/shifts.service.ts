@@ -1,0 +1,190 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { appError, isUniqueViolation } from '../common/app-error.js';
+import { writeAudit } from '../common/audit.js';
+import { postJournal, systemCoaId, type JournalLine } from '../common/ledger.js';
+import { DatabaseService, type Queryable } from '../database/database.service.js';
+import type { Actor } from '../settings/services.service.js';
+import type { CloseShiftDto } from './operations.schemas.js';
+
+interface ShiftRow {
+  id: string;
+  business_id: string;
+  outlet_id: string;
+  cash_drawer_account_id: string;
+  status: 'OPEN' | 'CLOSED';
+  opened_at: Date;
+  closed_at: Date | null;
+  opening_cash: string;
+  has_variance: boolean;
+}
+
+export interface ClosingLine {
+  accountId: string;
+  name: string;
+  category: string;
+  expectedBalance: number;
+}
+
+@Injectable()
+export class ShiftsService {
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+
+  /** Shift terbuka milik kasir (atau null). `lock` dipakai saat menulis agar tidak berbenturan dengan penutupan shift. */
+  async openShiftOf(db: Queryable, userId: string, lock: 'SHARE' | 'UPDATE' | null = null): Promise<ShiftRow | null> {
+    const { rows } = await db.query<ShiftRow>(
+      `SELECT id, business_id, outlet_id, cash_drawer_account_id, status, opened_at, closed_at, opening_cash, has_variance
+         FROM shifts WHERE cashier_user_id = $1 AND status = 'OPEN' ${lock ? `FOR ${lock}` : ''}`,
+      [userId],
+    );
+    return rows[0] ?? null;
+  }
+
+  private async drawerOf(db: Queryable, userId: string, forUpdate = false) {
+    const { rows } = await db.query<{ id: string; name: string; current_balance: string }>(
+      `SELECT id, name, current_balance FROM operational_accounts
+        WHERE cashier_user_id = $1 AND category = 'CASH_DRAWER' AND is_active ${forUpdate ? 'FOR UPDATE' : ''}`,
+      [userId],
+    );
+    if (!rows[0]) throw appError(409, 'NO_DRAWER', 'Laci kas untuk akun ini belum disiapkan. Hubungi Owner.');
+    return rows[0];
+  }
+
+  /** Keadaan shift saat ini untuk layar kasir: shift terbuka (bila ada), kas laci, dan ringkasan transaksi shift. */
+  async current(userId: string) {
+    const shift = await this.openShiftOf(this.db, userId);
+    const drawer = await this.drawerOf(this.db, userId);
+    let summary = null;
+    if (shift) {
+      const { rows } = await this.db.query<{ count: string; principal: string; fee: string; special: string }>(
+        `SELECT count(*) AS count, COALESCE(sum(principal_amount), 0) AS principal, COALESCE(sum(actual_fee), 0) AS fee,
+                count(*) FILTER (WHERE is_special_fee) AS special
+           FROM transactions WHERE shift_id = $1 AND status = 'POSTED'`,
+        [shift.id],
+      );
+      summary = {
+        transactionCount: Number(rows[0].count),
+        totalPrincipal: Number(rows[0].principal),
+        totalFee: Number(rows[0].fee),
+        specialFeeCount: Number(rows[0].special),
+      };
+    }
+    return {
+      shift: shift && { id: shift.id, openedAt: shift.opened_at, openingCash: Number(shift.opening_cash) },
+      drawer: { id: drawer.id, name: drawer.name, balance: Number(drawer.current_balance) },
+      summary,
+    };
+  }
+
+  /** Buka shift. Kas awal = saldo laci sekarang (hasil hitung aktual shift sebelumnya, OD-SHIFT-02). */
+  async open(actor: Actor & { outletId: string | null }) {
+    await this.db.transaction(async (tx) => {
+      const drawer = await this.drawerOf(tx, actor.userId, true);
+      const opening = Number(drawer.current_balance);
+      if (opening < 0) throw appError(409, 'DRAWER_NEGATIVE', 'Saldo laci tercatat negatif. Hubungi Owner sebelum membuka shift.');
+      const { rows: outletRows } = await tx.query<{ outlet_id: string }>(`SELECT outlet_id FROM users WHERE id = $1`, [actor.userId]);
+      try {
+        const { rows } = await tx.query<{ id: string }>(
+          `INSERT INTO shifts (business_id, outlet_id, cashier_user_id, cash_drawer_account_id, opening_cash, updated_at)
+           VALUES ($1, $2, $3, $4, $5, now()) RETURNING id`,
+          [actor.businessId, outletRows[0].outlet_id, actor.userId, drawer.id, opening],
+        );
+        await writeAudit(tx, { ...actor, actorUserId: actor.userId, action: 'shift.open', entityType: 'shift', entityId: rows[0].id, newValues: { openingCash: opening } });
+      } catch (e) {
+        if (isUniqueViolation(e)) throw appError(409, 'SHIFT_ALREADY_OPEN', 'Anda sudah memiliki shift yang terbuka.');
+        throw e;
+      }
+    });
+    return this.current(actor.userId); // dibaca setelah commit
+  }
+
+  /** Rekening yang wajib dihitung saat tutup shift: laci sendiri + semua rekening/kas yang tersentuh transaksi shift ini. */
+  private async requiredAccounts(db: Queryable, shift: ShiftRow, lock: boolean): Promise<ClosingLine[]> {
+    const { rows } = await db.query<{ id: string; name: string; category: string; current_balance: string }>(
+      `SELECT a.id, a.name, a.category, a.current_balance
+         FROM operational_accounts a
+        WHERE a.id = $2 OR a.id IN (SELECT operational_account_id FROM ledger_entries WHERE shift_id = $1 AND operational_account_id IS NOT NULL)
+        ORDER BY CASE a.category WHEN 'CASH_DRAWER' THEN 0 WHEN 'MAIN_CASH' THEN 1 ELSE 2 END, a.name
+        ${lock ? 'FOR UPDATE OF a' : ''}`,
+      [shift.id, shift.cash_drawer_account_id],
+    );
+    return rows.map((r) => ({ accountId: r.id, name: r.name, category: r.category, expectedBalance: Number(r.current_balance) }));
+  }
+
+  /** Daftar yang harus diisi kasir saat tutup shift, beserta saldo menurut pembukuan. */
+  async closingPreview(userId: string) {
+    const shift = await this.openShiftOf(this.db, userId);
+    if (!shift) throw appError(409, 'NO_OPEN_SHIFT', 'Tidak ada shift yang terbuka.');
+    return { shiftId: shift.id, accounts: await this.requiredAccounts(this.db, shift, false) };
+  }
+
+  /**
+   * Tutup shift. Kasir mengisi saldo aktual untuk laci dan rekening yang dipakai di shiftnya (OD-SHIFT-02).
+   * Selisih dibukukan ke akun 5101 sehingga saldo buku = saldo aktual, dan catatan wajib bila ada selisih.
+   */
+  async close(actor: Actor, dto: CloseShiftDto) {
+    return this.db.transaction(async (tx) => {
+      const shift = await this.openShiftOf(tx, actor.userId, 'UPDATE');
+      if (!shift) throw appError(409, 'NO_OPEN_SHIFT', 'Tidak ada shift yang terbuka.');
+      const required = await this.requiredAccounts(tx, shift, true);
+
+      const given = new Map(dto.closings.map((c) => [c.accountId, c]));
+      if (given.size !== dto.closings.length) throw appError(400, 'DUPLICATE_ACCOUNT', 'Satu rekening diisi lebih dari sekali.');
+      const missing = required.filter((r) => !given.has(r.accountId)).map((r) => r.name);
+      const unexpected = dto.closings.filter((c) => !required.some((r) => r.accountId === c.accountId)).length;
+      if (missing.length > 0 || unexpected > 0) {
+        throw appError(400, 'CLOSING_ACCOUNTS_MISMATCH', missing.length ? `Saldo akhir belum diisi untuk: ${missing.join(', ')}.` : 'Ada rekening yang tidak dipakai di shift ini.', { missing });
+      }
+
+      const results = required.map((r) => {
+        const c = given.get(r.accountId)!;
+        return { ...r, actual: c.actualBalance, variance: c.actualBalance - r.expectedBalance, note: c.note?.trim() || null };
+      });
+      const needNote = results.filter((r) => r.variance !== 0 && !r.note);
+      if (needNote.length > 0) {
+        throw appError(400, 'VARIANCE_NOTE_REQUIRED', `Ada selisih pada ${needNote.map((r) => r.name).join(', ')}. Periksa ulang dulu; bila belum ketemu, isi catatan.`, {
+          accounts: needNote.map((r) => ({ accountId: r.accountId, name: r.name, variance: r.variance })),
+        });
+      }
+
+      const withVariance = results.filter((r) => r.variance !== 0);
+      let journalId: string | null = null;
+      if (withVariance.length > 0) {
+        const varianceCoa = await systemCoaId(tx, actor.businessId, 'VARIANCE');
+        const coaOf = new Map(
+          (await tx.query<{ id: string; coa_account_id: string }>(`SELECT id, coa_account_id FROM operational_accounts WHERE id = ANY($1::uuid[])`, [withVariance.map((r) => r.accountId)]))
+            .rows.map((r) => [r.id, r.coa_account_id]),
+        );
+        const lines: JournalLine[] = withVariance.flatMap((r): JournalLine[] => {
+          const amount = Math.abs(r.variance);
+          const desc = `Selisih penutupan shift: ${r.name}`;
+          // Kurang (aktual < buku): beban selisih bertambah, saldo rekening turun. Lebih: sebaliknya.
+          return r.variance < 0
+            ? [{ coaId: varianceCoa, side: 'DEBIT', amount, description: desc }, { coaId: coaOf.get(r.accountId)!, accountId: r.accountId, shiftId: shift.id, side: 'CREDIT', amount, description: desc }]
+            : [{ coaId: coaOf.get(r.accountId)!, accountId: r.accountId, shiftId: shift.id, side: 'DEBIT', amount, description: desc }, { coaId: varianceCoa, side: 'CREDIT', amount, description: desc }];
+        });
+        journalId = (await postJournal(tx, {
+          businessId: actor.businessId, outletId: shift.outlet_id, kind: 'ADJUSTMENT', source: 'SHIFT_VARIANCE',
+          sourceId: shift.id, description: 'Penyesuaian selisih penutupan shift', actorUserId: actor.userId, lines,
+        })).journalId;
+      }
+
+      for (const r of results) {
+        await tx.query(
+          `INSERT INTO shift_account_closings (shift_id, operational_account_id, expected_balance, actual_balance, variance, note, adjustment_journal_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [shift.id, r.accountId, r.expectedBalance, r.actual, r.variance, r.note, r.variance !== 0 ? journalId : null],
+        );
+      }
+      await tx.query(`UPDATE shifts SET status = 'CLOSED', closed_at = now(), has_variance = $2, updated_at = now() WHERE id = $1`, [shift.id, withVariance.length > 0]);
+      await writeAudit(tx, {
+        ...actor, actorUserId: actor.userId, action: 'shift.close', entityType: 'shift', entityId: shift.id,
+        newValues: { hasVariance: withVariance.length > 0, accounts: results.map((r) => ({ name: r.name, expected: r.expectedBalance, actual: r.actual, variance: r.variance })) },
+      });
+      return {
+        shiftId: shift.id,
+        hasVariance: withVariance.length > 0,
+        closings: results.map((r) => ({ accountId: r.accountId, name: r.name, expectedBalance: r.expectedBalance, actualBalance: r.actual, variance: r.variance, note: r.note })),
+      };
+    });
+  }
+}

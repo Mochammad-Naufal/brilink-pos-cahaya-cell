@@ -39,7 +39,7 @@ export async function ensureCoa(
 async function nextAssetCode(db: Db, businessId: string): Promise<string> {
   const row = await one<{ max: string | null }>(
     db,
-    `SELECT max(code::bigint) AS max FROM chart_of_accounts WHERE business_id = $1 AND code ~ '^11[0-9]{2,}$'`,
+    `SELECT max(code::bigint) AS max FROM chart_of_accounts WHERE business_id = $1 AND account_type = 'ASSET' AND code ~ '^[0-9]+$'`,
     [businessId],
   );
   return String((row.max ? Number(row.max) : 1100) + 1);

@@ -3,6 +3,15 @@ import { appError } from './app-error.js';
 
 export type FundCategory = 'CASH_DRAWER' | 'MAIN_CASH' | 'BANK_ACCOUNT' | 'DIGITAL_ACCOUNT';
 
+/** Zona waktu operasional outlet (MVP: satu zona). Dipakai untuk tanggal jurnal dan periode nomor dokumen. */
+export const OUTLET_TIME_ZONE = 'Asia/Jakarta';
+export const LOCAL_DATE_SQL = `(now() AT TIME ZONE '${OUTLET_TIME_ZONE}')::date`;
+/** Periode YYYYMM menurut zona waktu outlet, mis. 202612. */
+export function localPeriod(date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: OUTLET_TIME_ZONE, year: 'numeric', month: '2-digit' }).formatToParts(date);
+  return parts.find((p) => p.type === 'year')!.value + parts.find((p) => p.type === 'month')!.value;
+}
+
 /** Outlet aktif milik bisnis. MVP hanya punya satu outlet, jadi dipilih yang tertua. */
 export async function defaultOutletId(db: Queryable, businessId: string): Promise<string> {
   const { rows } = await db.query<{ id: string }>(
@@ -58,9 +67,9 @@ export interface CreateFundAccountInput {
 export async function createFundAccount(db: Queryable, input: CreateFundAccountInput): Promise<string> {
   // Kunci per bisnis agar dua pembuatan bersamaan tidak mendapat kode akun yang sama.
   await db.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`coa:${input.businessId}`]);
-  // Kode aset berawalan 11 dan terus bertambah (1101, 1102, ... 1199, 1200, ...) tanpa batas atas.
+  // Kode akun aset (rekening/kas) berurutan tanpa batas atas: 1101, 1102, ... 1199, 1200, ...
   const { rows: maxRows } = await db.query<{ max: string | null }>(
-    `SELECT max(code::bigint) AS max FROM chart_of_accounts WHERE business_id = $1 AND code ~ '^11[0-9]{2,}$'`,
+    `SELECT max(code::bigint) AS max FROM chart_of_accounts WHERE business_id = $1 AND account_type = 'ASSET' AND code ~ '^[0-9]+$'`,
     [input.businessId],
   );
   const code = String((maxRows[0].max ? Number(maxRows[0].max) : 1100) + 1);
@@ -83,11 +92,11 @@ export async function createFundAccount(db: Queryable, input: CreateFundAccountI
   if (input.openingBalance > 0) {
     const equityCoaId = await ensureEquityCoa(db, input.businessId);
     const amount = String(input.openingBalance);
-    const number = await nextNumber(db, input.businessId, 'JRN', new Date().toISOString().slice(0, 7).replace('-', ''));
+    const number = await nextNumber(db, input.businessId, 'JRN', localPeriod());
     const journal = await db.query<{ id: string }>(
       `INSERT INTO journal_entries
          (business_id, outlet_id, journal_number, entry_date, kind, source_type, source_id, description, total_amount, created_by_user_id)
-       VALUES ($1, $2, $3, CURRENT_DATE, 'STANDARD', 'OPENING_BALANCE', $4, $5, $6, $7)
+       VALUES ($1, $2, $3, ${LOCAL_DATE_SQL}, 'STANDARD', 'OPENING_BALANCE', $4, $5, $6, $7)
        RETURNING id`,
       [input.businessId, input.outletId, number, accountId, `Saldo awal ${input.name}`, amount, input.actorUserId],
     );
@@ -105,4 +114,100 @@ export async function createFundAccount(db: Queryable, input: CreateFundAccountI
     );
   }
   return accountId;
+}
+
+export type EntrySide = 'DEBIT' | 'CREDIT';
+export interface JournalLine {
+  coaId: string;
+  /** Rekening/kas yang saldonya ikut berubah; kosong untuk akun pendapatan/beban/ekuitas. */
+  accountId?: string | null;
+  side: EntrySide;
+  amount: number;
+  description?: string;
+  /** Hanya berlaku untuk baris rekening/kas (CHECK di database). */
+  shiftId?: string | null;
+}
+export interface PostJournalInput {
+  businessId: string;
+  outletId: string;
+  kind: 'STANDARD' | 'ADJUSTMENT';
+  source: 'TRANSACTION' | 'SHIFT_VARIANCE';
+  sourceId: string;
+  description: string;
+  actorUserId: string;
+  lines: JournalLine[];
+}
+
+type SystemCoa = 'FEE_REVENUE' | 'VARIANCE';
+const SYSTEM_COA: Record<SystemCoa, { code: string; name: string; type: 'REVENUE' | 'EXPENSE'; normal: 'CREDIT' | 'DEBIT' }> = {
+  FEE_REVENUE: { code: '4101', name: 'Pendapatan Fee Layanan', type: 'REVENUE', normal: 'CREDIT' },
+  VARIANCE: { code: '5101', name: 'Selisih Kas dan Saldo', type: 'EXPENSE', normal: 'DEBIT' },
+};
+
+/** Akun pembukuan sistem (pendapatan fee, selisih). Dibuat bila belum ada; namanya sama dengan seed dasar. */
+export async function systemCoaId(db: Queryable, businessId: string, which: SystemCoa): Promise<string> {
+  const c = SYSTEM_COA[which];
+  const { rows } = await db.query<{ id: string }>(
+    `INSERT INTO chart_of_accounts (business_id, code, name, account_type, normal_balance)
+     VALUES ($1, $2, $3, $4::"CoaType", $5::"NormalBalance")
+     ON CONFLICT (business_id, code) DO UPDATE SET code = EXCLUDED.code
+     RETURNING id`,
+    [businessId, c.code, c.name, c.type, c.normal],
+  );
+  return rows[0].id;
+}
+
+/**
+ * Satu-satunya jalan untuk menulis jurnal operasional. Harus dipanggil di dalam transaksi database.
+ * Mengunci semua rekening yang tersentuh (urut id agar tidak saling kunci/deadlock), menolak jurnal tidak
+ * seimbang, lalu menulis jurnal, baris buku besar beserta saldo berjalan, dan memperbarui saldo rekening.
+ * Rekening bersaldo normal debit: DEBIT menambah, CREDIT mengurangi. Saldo boleh negatif (lihat keputusan
+ * "tarik tunai besar"); pemanggil yang memutuskan perlu memberi peringatan.
+ */
+export async function postJournal(db: Queryable, input: PostJournalInput) {
+  const debit = input.lines.filter((l) => l.side === 'DEBIT').reduce((a, l) => a + l.amount, 0);
+  const credit = input.lines.filter((l) => l.side === 'CREDIT').reduce((a, l) => a + l.amount, 0);
+  if (debit <= 0 || debit !== credit || input.lines.some((l) => !Number.isSafeInteger(l.amount) || l.amount <= 0)) {
+    throw new Error(`Jurnal tidak seimbang atau tidak valid (debit ${debit}, kredit ${credit})`);
+  }
+
+  const accountIds = [...new Set(input.lines.map((l) => l.accountId).filter((id): id is string => !!id))].sort();
+  const balances = new Map<string, number>();
+  if (accountIds.length > 0) {
+    const { rows } = await db.query<{ id: string; current_balance: string }>(
+      `SELECT id, current_balance FROM operational_accounts
+        WHERE id = ANY($1::uuid[]) AND business_id = $2 ORDER BY id FOR UPDATE`,
+      [accountIds, input.businessId],
+    );
+    if (rows.length !== accountIds.length) throw appError(400, 'INVALID_ACCOUNT', 'Rekening tidak ditemukan.');
+    for (const r of rows) balances.set(r.id, Number(r.current_balance));
+  }
+
+  const number = await nextNumber(db, input.businessId, 'JRN', localPeriod());
+  const journal = await db.query<{ id: string }>(
+    `INSERT INTO journal_entries
+       (business_id, outlet_id, journal_number, entry_date, kind, source_type, source_id, description, total_amount, created_by_user_id)
+     VALUES ($1, $2, $3, ${LOCAL_DATE_SQL}, $4::"JournalKind", $5::"JournalSource", $6, $7, $8, $9) RETURNING id`,
+    [input.businessId, input.outletId, number, input.kind, input.source, input.sourceId, input.description, debit, input.actorUserId],
+  );
+  const journalId = journal.rows[0].id;
+
+  for (const l of input.lines) {
+    let running: number | null = null;
+    if (l.accountId) {
+      running = balances.get(l.accountId)! + (l.side === 'DEBIT' ? l.amount : -l.amount);
+      if (!Number.isSafeInteger(running)) throw new Error('Saldo di luar batas aman');
+      balances.set(l.accountId, running);
+    }
+    await db.query(
+      `INSERT INTO ledger_entries
+         (business_id, journal_entry_id, coa_account_id, operational_account_id, shift_id, side, amount, running_balance_after, description, occurred_at)
+       VALUES ($1, $2, $3, $4, $5, $6::"EntrySide", $7, $8, $9, now())`,
+      [input.businessId, journalId, l.coaId, l.accountId ?? null, l.accountId ? (l.shiftId ?? null) : null, l.side, l.amount, running, l.description ?? null],
+    );
+  }
+  for (const [id, balance] of balances) {
+    await db.query(`UPDATE operational_accounts SET current_balance = $2, version = version + 1, updated_at = now() WHERE id = $1`, [id, balance]);
+  }
+  return { journalId, journalNumber: number, balances };
 }

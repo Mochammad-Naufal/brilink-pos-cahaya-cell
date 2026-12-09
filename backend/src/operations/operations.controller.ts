@@ -1,0 +1,56 @@
+import { Body, Controller, Get, HttpCode, Inject, Post, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import { Roles } from '../auth/auth.decorators.js';
+import type { AuthedRequest } from '../auth/auth.guard.js';
+import type { Actor } from '../settings/services.service.js';
+import { type CloseShiftDto, type CreateTransactionDto, closeShiftSchema, createTransactionSchema } from './operations.schemas.js';
+import { ShiftsService } from './shifts.service.js';
+import { TransactionsService } from './transactions.service.js';
+
+const actorOf = (req: Request): Actor & { outletId: string | null } => {
+  const auth = (req as AuthedRequest).auth!; // dijamin ada oleh AuthGuard pada endpoint non-publik
+  return { userId: auth.userId, businessId: auth.businessId, outletId: auth.outletId, ip: req.ip };
+};
+
+/** Operasional harian khusus Kasir. */
+@Roles('CASHIER')
+@Controller('cashier')
+export class OperationsController {
+  constructor(
+    @Inject(ShiftsService) private readonly shifts: ShiftsService,
+    @Inject(TransactionsService) private readonly transactions: TransactionsService,
+  ) {}
+
+  @Get('shift')
+  currentShift(@Req() req: Request) {
+    return this.shifts.current(actorOf(req).userId);
+  }
+  @Post('shift/open')
+  @HttpCode(201)
+  openShift(@Req() req: Request) {
+    return this.shifts.open(actorOf(req));
+  }
+  @Get('shift/closing-preview')
+  closingPreview(@Req() req: Request) {
+    return this.shifts.closingPreview(actorOf(req).userId);
+  }
+  @Post('shift/close')
+  @HttpCode(200)
+  closeShift(@Body({ schema: closeShiftSchema }) body: CloseShiftDto, @Req() req: Request) {
+    return this.shifts.close(actorOf(req), body);
+  }
+
+  @Get('options')
+  options(@Req() req: Request) {
+    return this.transactions.options(actorOf(req));
+  }
+  @Post('transactions')
+  @HttpCode(201)
+  createTransaction(@Body({ schema: createTransactionSchema }) body: CreateTransactionDto, @Req() req: Request) {
+    return this.transactions.create(actorOf(req), body);
+  }
+  @Get('transactions')
+  myTransactions(@Query('limit') limit: string | undefined, @Req() req: Request) {
+    return this.transactions.mine(actorOf(req), limit ? Number(limit) || 50 : 50);
+  }
+}

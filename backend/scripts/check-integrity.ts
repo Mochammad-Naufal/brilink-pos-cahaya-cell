@@ -29,7 +29,7 @@ export async function checkIntegrity(pool: pg.Pool | pg.PoolClient): Promise<Vio
   const running = await pool.query<{ name: string; current_balance: string; last_running: string | null }>(
     `SELECT a.name, a.current_balance::text,
             (SELECT l.running_balance_after::text FROM ledger_entries l
-              WHERE l.operational_account_id = a.id ORDER BY l.created_at DESC, l.id DESC LIMIT 1) AS last_running
+              WHERE l.operational_account_id = a.id ORDER BY l.seq DESC LIMIT 1) AS last_running
        FROM operational_accounts a`,
   );
   for (const r of running.rows) {

@@ -330,6 +330,8 @@ model LedgerEntry {
   description         String?
   occurredAt          DateTime  @map("occurred_at") @db.Timestamptz(6)
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Urutan sisip pasti (kolom identitas). Lihat migrasi 20261209000000_ledger_sequence.
+  seq                 BigInt    @unique @default(autoincrement())
 
   business           Business            @relation(fields: [businessId], references: [id])
   journalEntry       JournalEntry        @relation(fields: [journalEntryId], references: [id])
@@ -339,6 +341,7 @@ model LedgerEntry {
 
   @@index([journalEntryId])
   @@index([operationalAccountId, occurredAt])
+  @@index([operationalAccountId, seq])
   @@index([shiftId])
   @@index([businessId, occurredAt])
   @@map("ledger_entries")
