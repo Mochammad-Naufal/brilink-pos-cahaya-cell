@@ -260,7 +260,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
           className={`sticky top-4 z-40 bg-white/95 backdrop-blur-[12px] border border-slate-200/90 rounded-3xl p-2.5 flex flex-col shadow-[0_12px_36px_-6px_rgba(0,30,54,0.12),0_4px_12px_rgba(0,30,54,0.04)] transition-[width] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none overflow-hidden ${
             isExpanded ? 'w-[308px]' : 'w-[76px]'
           }`}
-          style={{ maxHeight: 'calc(100vh - 2rem)' }}
+          style={{ maxHeight: 'calc(100dvh - 8.5rem)' }}
           aria-label="Navigasi Utama Rail"
         >
           {/* Menu Utama Terkelompok (Scrollable jika layar pendek) */}
