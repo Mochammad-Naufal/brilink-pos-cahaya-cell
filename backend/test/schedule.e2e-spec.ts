@@ -394,7 +394,9 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
       const row = await shiftRow(c.id);
       const mine = att.actionItems.find((a: { id: string }) => a.id === `var-${row.id}`);
       expect(mine).toMatchObject({ closeType: 'AUTO', title: 'Kasir lupa menutup shift', severity: 'high', status: 'pending' });
-      const shifts = (await ownerGet('shifts?period=7d').expect(200)).body as Array<{ id: string; closeType: string; reconciliationStatus: string }>;
+      // Daftar shift dibatasi 500 baris terbaru; geser waktu buka ke beberapa hari lalu agar tes tidak bergantung pada banyaknya data uji lain.
+      await pool.query(`UPDATE shifts SET opened_at = opened_at - interval '5 days' WHERE id = $1`, [row.id]);
+      const shifts = (await ownerGet(`shifts?period=custom&from=${jakartaDate(-8)}&to=${jakartaDate(-4)}`).expect(200)).body as Array<{ id: string; closeType: string; reconciliationStatus: string }>;
       expect(shifts.find((s) => s.id === row.id)).toMatchObject({ closeType: 'AUTO', reconciliationStatus: 'pending' });
       await request(http()).patch(`/api/v1/owner/shifts/${row.id}/review`).set(as(owner)).send({ status: 'RESOLVED', note: 'Kas sudah dihitung' }).expect(200);
       const after = (await ownerGet('attention').expect(200)).body;
