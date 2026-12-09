@@ -31,6 +31,7 @@ interface AdaptiveNavigationRailProps {
   onNavChange: (id: string) => void;
   isMobileOpen: boolean;
   onMobileClose: () => void;
+  onLogout: () => void;
 }
 
 export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
@@ -38,6 +39,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
   onNavChange,
   isMobileOpen,
   onMobileClose,
+  onLogout,
 }) => {
   // Desktop expansion states
   const [isExpanded, setIsExpanded] = useState(false);
@@ -221,7 +223,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
     if (comingSoonIds.includes(id)) {
       alert(`Fitur "${navGroups.flatMap(g => g.items).find(i => i.id === id)?.label}" akan tersedia pada pembaruan berikutnya.`);
     } else if (id === 'logout') {
-      alert('Anda telah keluar dari sesi POS.');
+      onLogout();
     } else {
       onNavChange(id);
     }

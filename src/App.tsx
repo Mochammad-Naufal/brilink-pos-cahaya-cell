@@ -55,8 +55,13 @@ import { TransactionDetailModal } from './components/TransactionDetailModal';
 import { AttentionActionModal } from './components/AttentionActionModal';
 import { QuickActionModal } from './components/QuickActionModal';
 import { CustomDateRangeModal } from './components/CustomDateRangeModal';
+import { useAuth } from './auth/AuthContext.tsx';
 
 export default function App() {
+  const { user, signOut } = useAuth();
+  const displayName = user?.fullName ?? 'Owner';
+  const firstName = displayName.split(' ')[0];
+  const initials = displayName.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
   // Navigation & States
   const [activeNav, setActiveNav] = useState<string>('dashboard');
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
@@ -476,7 +481,7 @@ export default function App() {
               {/* Greeting / Page Title */}
               {activeNav !== 'analytics' && (
                 <h1 className="text-base sm:text-xl lg:text-2xl font-extrabold text-[#001E36] tracking-tight truncate pl-0.5 sm:pl-2">
-                  {activeNav === 'reports' ? 'Laporan Kas' : activeNav === 'cashiers' ? 'Manajemen Kasir' : activeNav === 'transactions' ? 'Daftar Transaksi' : 'Selamat Pagi, Hendra!'}
+                  {activeNav === 'reports' ? 'Laporan Kas' : activeNav === 'cashiers' ? 'Manajemen Kasir' : activeNav === 'transactions' ? 'Daftar Transaksi' : `Selamat Pagi, ${firstName}!`}
                 </h1>
               )}
             </div>
@@ -501,9 +506,9 @@ export default function App() {
 
               <div 
                 className="w-9 h-9 rounded-full bg-[#001E36] text-white flex items-center justify-center font-extrabold text-xs shadow-xs border-2 border-white ring-1 ring-slate-200 select-none cursor-pointer shrink-0"
-                title="Hendra Setiawan (Owner)"
+                title={`${displayName} (Owner)`}
               >
-                HS
+                {initials}
               </div>
             </div>
           </div>
@@ -560,9 +565,9 @@ export default function App() {
               {/* Owner Profile Avatar */}
               <div 
                 className="w-9 h-9 rounded-full bg-[#001E36] text-white flex items-center justify-center font-extrabold text-xs shadow-xs border-2 border-white ring-1 ring-slate-200 select-none cursor-pointer shrink-0"
-                title="Hendra Setiawan (Owner)"
+                title={`${displayName} (Owner)`}
               >
-                HS
+                {initials}
               </div>
             </div>
           </div>
@@ -581,6 +586,7 @@ export default function App() {
             }}
             isMobileOpen={isMobileNavOpen}
             onMobileClose={() => setIsMobileNavOpen(false)}
+            onLogout={() => void signOut()}
           />
 
           {/* Main Dashboard Canvas */}

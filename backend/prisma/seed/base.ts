@@ -131,7 +131,7 @@ export async function createFundAccount(db: Db, input: FundAccountInput): Promis
  * Idempotent: aman dijalankan ulang.
  */
 export async function seedBase(db: Db): Promise<BaseIds> {
-  const username = process.env.SEED_OWNER_USERNAME;
+  const username = process.env.SEED_OWNER_USERNAME?.trim().toLowerCase();
   const password = process.env.SEED_OWNER_PASSWORD;
   if (!username || !password) {
     throw new Error('SEED_OWNER_USERNAME dan SEED_OWNER_PASSWORD wajib diisi di backend/.env');

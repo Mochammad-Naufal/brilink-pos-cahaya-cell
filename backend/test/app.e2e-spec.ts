@@ -8,6 +8,12 @@ import { configureApp } from './../src/app.setup.js';
 describe('Health (e2e)', () => {
   let app: INestApplication<App>;
 
+  beforeAll(() => {
+    // Konfigurasi minimal agar aplikasi bisa dibuat; health tidak menyentuh database.
+    process.env.DATABASE_URL ??= 'postgresql://tidak-dipakai@localhost:1/x';
+    process.env.JWT_ACCESS_SECRET ??= 'kunci-uji-health-minimal-32-karakter-xxxx';
+  });
+
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
