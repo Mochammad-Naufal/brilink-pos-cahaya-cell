@@ -10,7 +10,9 @@ export function AuthGate({ owner }: { owner: ReactNode }) {
   if (status === 'loading') {
     return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Memuat…</div>;
   }
-  if (status === 'anonymous' || !user) return <LoginPage />;
-  if (user.mustChangePassword) return <ChangePasswordPage />;
-  return user.role === 'OWNER' ? <>{owner}</> : <CashierApp />;
+  // html/body dikunci overflow-hidden (Owner mengatur scroll sendiri), jadi layar non-Owner membawa area scroll sendiri.
+  const scroll = (node: ReactNode) => <div className="h-full overflow-y-auto">{node}</div>;
+  if (status === 'anonymous' || !user) return scroll(<LoginPage />);
+  if (user.mustChangePassword) return scroll(<ChangePasswordPage />);
+  return user.role === 'OWNER' ? <>{owner}</> : scroll(<CashierApp />);
 }
