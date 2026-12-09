@@ -383,6 +383,11 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
     });
 
     it('Owner diberi tanda di "Perlu Tindakan" sampai ditandai selesai; daftar shift memuat closeType AUTO', async () => {
+      // Daftar "Perlu Tindakan" dibatasi 50 item terbaru; bersihkan sisa dari tes lain agar tes ini tidak bergantung pada urutan.
+      await pool.query(
+        `UPDATE shifts SET owner_review_status = 'RESOLVED', reviewed_by_user_id = $1, reviewed_at = now() WHERE close_type = 'AUTO' AND owner_review_status <> 'RESOLVED'`,
+        [ownerId],
+      );
       const c = await forgottenShift('10 hours');
       const att = (await ownerGet('attention').expect(200)).body;
       expect(att.actionItems.some((a: { closeType?: string }) => a.closeType === 'AUTO')).toBe(true);
