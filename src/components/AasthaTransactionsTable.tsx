@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowUpRight, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
 import { Transaction } from '../types/dashboard';
-import { formatIDR } from '../data/mockData';
+import { formatIDR } from '../utils/format';
 
 interface AasthaTransactionsTableProps {
   transactions: Transaction[];

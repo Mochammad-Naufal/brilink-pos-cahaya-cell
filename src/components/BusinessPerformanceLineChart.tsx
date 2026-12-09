@@ -1,7 +1,6 @@
-import React, { useState, useId, useRef, useEffect } from 'react';
+import React, { useState, useId, useEffect } from 'react';
 import { DailyPerformancePoint } from '../types/dashboard';
-import { formatIDR, formatNumber } from '../data/mockData';
-import { Calendar, ChevronDown, Check, X } from 'lucide-react';
+import { formatIDR, formatNumber } from '../utils/format';
 
 interface BusinessPerformanceLineChartProps {
   data7Days: DailyPerformancePoint[];
@@ -16,44 +15,11 @@ export const BusinessPerformanceLineChart: React.FC<BusinessPerformanceLineChart
 }) => {
   const gradientId = useId();
   const filterId = useId();
-  const [activeRange, setActiveRange] = useState<'7d' | '30d' | 'custom'>('7d');
+  const [activeRange, setActiveRange] = useState<'7d' | '30d'>('7d');
   const [metricMode, setMetricMode] = useState<'volume' | 'txCount'>('volume');
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
-  // Custom range dates
-  const [customStartDate, setCustomStartDate] = useState('2026-10-01');
-  const [customEndDate, setCustomEndDate] = useState('2026-10-10');
-  const [showCustomModal, setShowCustomModal] = useState(false);
-  const customPickerRef = useRef<HTMLDivElement>(null);
-
-  // Close floating custom picker on click outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      if (customPickerRef.current && !customPickerRef.current.contains(e.target as Node)) {
-        setShowCustomModal(false);
-      }
-    };
-    if (showCustomModal) {
-      document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('touchstart', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('touchstart', handleClickOutside);
-    };
-  }, [showCustomModal]);
-
-  // Custom data generator from 30 days slice
-  const customData = React.useMemo(() => {
-    return data30Days.slice(-10);
-  }, [data30Days]);
-
-  const activeData =
-    activeRange === '7d'
-      ? data7Days
-      : activeRange === '30d'
-      ? data30Days
-      : customData;
+  const activeData = activeRange === '7d' ? data7Days : data30Days;
 
   // Total calculations
   const totalVolume = activeData.reduce((acc, d) => acc + d.volume, 0);
@@ -86,75 +52,19 @@ export const BusinessPerformanceLineChart: React.FC<BusinessPerformanceLineChart
   const innerW = width - paddingLeft - paddingRight;
   const innerH = height - paddingTop - paddingBottom;
 
-  // Rentang nominal vertikal lebih tinggi dan dinamis mengikuti performa
+  // Skala vertikal otomatis: puncak data dibulatkan ke angka "bagus" dengan 4 garis bantu.
   const dynamicScale = React.useMemo(() => {
     const values = activeData.map((d) => (metricMode === 'volume' ? d.volume : d.txCount));
     const peak = Math.max(...values, 1);
-
-    if (metricMode === 'volume') {
-      let ceiling: number;
-      let step: number;
-
-      if (peak <= 25000000) {
-        ceiling = 40000000;
-        step = 10000000;
-      } else if (peak <= 50000000) {
-        ceiling = 80000000;
-        step = 20000000;
-      } else if (peak <= 85000000) {
-        ceiling = 120000000;
-        step = 30000000;
-      } else if (peak <= 140000000) {
-        // Peak saat ini (~118.45M) masuk di sini: Ceiling 200jt dengan step 50jt
-        // Menghasilkan garis nominal: 0, 50jt, 100jt, 150jt, 200jt (jauh lebih tinggi dari 136jt sebelumnya)
-        ceiling = 200000000;
-        step = 50000000;
-      } else if (peak <= 220000000) {
-        ceiling = 300000000;
-        step = 75000000;
-      } else {
-        const roughStep = (peak * 1.5) / 4;
-        const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep)));
-        step = Math.ceil(roughStep / magnitude) * magnitude;
-        ceiling = step * 4;
-      }
-
-      const ticks: number[] = [];
-      for (let v = 0; v <= ceiling; v += step) {
-        ticks.push(v);
-      }
-      return { maxVal: ceiling, minVal: 0, ticks, step };
-    } else {
-      // Frekuensi (Tx)
-      let ceiling: number;
-      let step: number;
-
-      if (peak <= 50) {
-        ceiling = 80;
-        step = 20;
-      } else if (peak <= 150) {
-        ceiling = 200;
-        step = 50;
-      } else if (peak <= 380) {
-        // Peak ~348 Tx masuk di sini: Ceiling 500 Tx dengan step 125 Tx (0, 125, 250, 375, 500)
-        ceiling = 500;
-        step = 125;
-      } else if (peak <= 800) {
-        ceiling = 1000;
-        step = 250;
-      } else {
-        const roughStep = (peak * 1.4) / 4;
-        const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep)));
-        step = Math.ceil(roughStep / magnitude) * magnitude;
-        ceiling = step * 4;
-      }
-
-      const ticks: number[] = [];
-      for (let v = 0; v <= ceiling; v += step) {
-        ticks.push(v);
-      }
-      return { maxVal: ceiling, minVal: 0, ticks, step };
-    }
+    const rough = (peak * 1.15) / 4;
+    const magnitude = Math.pow(10, Math.floor(Math.log10(rough)));
+    const norm = rough / magnitude;
+    const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+    const step = Math.max(niceNorm * magnitude, 1);
+    const ceiling = step * 4;
+    const ticks: number[] = [];
+    for (let v = 0; v <= ceiling; v += step) ticks.push(v);
+    return { maxVal: ceiling, minVal: 0, ticks, step };
   }, [activeData, metricMode]);
 
   // Calculate coordinates with dynamicScale
@@ -303,10 +213,10 @@ export const BusinessPerformanceLineChart: React.FC<BusinessPerformanceLineChart
           </div>
 
           {/* 2. Period Range Tabs */}
-          <div className="grid grid-cols-3 sm:flex sm:items-center bg-slate-100 p-0.5 rounded-xl sm:rounded-full text-xs sm:text-[11px] w-full sm:w-auto relative">
+          <div className="grid grid-cols-2 sm:flex sm:items-center bg-slate-100 p-0.5 rounded-xl sm:rounded-full text-xs sm:text-[11px] w-full sm:w-auto relative">
             <button
               type="button"
-              onClick={() => { setActiveRange('7d'); setShowCustomModal(false); setHoveredIndex(null); }}
+              onClick={() => { setActiveRange('7d'); setHoveredIndex(null); }}
               className={`px-3 py-1.5 sm:py-1 rounded-lg sm:rounded-full font-semibold whitespace-nowrap transition-all text-center cursor-pointer ${
                 activeRange === '7d'
                   ? 'bg-[#001E36] text-white shadow-2xs'
@@ -317,7 +227,7 @@ export const BusinessPerformanceLineChart: React.FC<BusinessPerformanceLineChart
             </button>
             <button
               type="button"
-              onClick={() => { setActiveRange('30d'); setShowCustomModal(false); setHoveredIndex(null); }}
+              onClick={() => { setActiveRange('30d'); setHoveredIndex(null); }}
               className={`px-3 py-1.5 sm:py-1 rounded-lg sm:rounded-full font-semibold whitespace-nowrap transition-all text-center cursor-pointer ${
                 activeRange === '30d'
                   ? 'bg-[#001E36] text-white shadow-2xs'
@@ -326,132 +236,6 @@ export const BusinessPerformanceLineChart: React.FC<BusinessPerformanceLineChart
             >
               30 Hari
             </button>
-            
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => { 
-                  setShowCustomModal(!showCustomModal); 
-                  setHoveredIndex(null); 
-                }}
-                className={`w-full px-3 py-1.5 sm:py-1 rounded-lg sm:rounded-full font-semibold whitespace-nowrap transition-all flex items-center justify-center gap-1 cursor-pointer ${
-                  activeRange === 'custom'
-                    ? 'bg-[#FF6600] text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-[#001E36]'
-                }`}
-              >
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Custom</span>
-              </button>
-
-              {/* Floating Custom Date Range Popover - Tanpa menutupi / menghilangkan grafik */}
-              {showCustomModal && (
-                <div
-                  ref={customPickerRef}
-                  className="absolute right-0 top-full mt-2 w-[calc(100vw-3rem)] max-w-xs sm:w-80 bg-white rounded-2xl shadow-2xl border border-slate-200/90 p-4 z-40 animate-in fade-in zoom-in-95"
-                >
-                  {/* Popover Header */}
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-100 mb-2.5">
-                    <div className="flex items-center gap-2">
-                      <div className="w-6 h-6 rounded-lg bg-orange-100 text-[#FF6600] flex items-center justify-center">
-                        <Calendar className="w-3.5 h-3.5" />
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-bold text-[#001E36]">Pilih Rentang Tanggal</h4>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowCustomModal(false)}
-                      className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Quick Preset Chips */}
-                  <div className="flex items-center gap-1.5 mb-3 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomStartDate('2026-10-04');
-                        setCustomEndDate('2026-10-10');
-                      }}
-                      className="px-2 py-0.5 text-[10px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-md transition-colors cursor-pointer"
-                    >
-                      7 Hari Terakhir
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomStartDate('2026-09-27');
-                        setCustomEndDate('2026-10-10');
-                      }}
-                      className="px-2 py-0.5 text-[10px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-md transition-colors cursor-pointer"
-                    >
-                      14 Hari
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomStartDate('2026-10-01');
-                        setCustomEndDate('2026-10-10');
-                      }}
-                      className="px-2 py-0.5 text-[10px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-md transition-colors cursor-pointer"
-                    >
-                      Bulan Ini
-                    </button>
-                  </div>
-
-                  {/* Date Input Pickers */}
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div>
-                      <label className="text-[10px] font-semibold text-slate-500 block mb-1">
-                        Tanggal Mulai
-                      </label>
-                      <input
-                        type="date"
-                        value={customStartDate}
-                        onChange={(e) => setCustomStartDate(e.target.value)}
-                        className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs text-[#001E36] focus:outline-none focus:ring-1 focus:ring-[#FF6600] focus:border-[#FF6600] bg-slate-50/70"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-semibold text-slate-500 block mb-1">
-                        Tanggal Akhir
-                      </label>
-                      <input
-                        type="date"
-                        value={customEndDate}
-                        onChange={(e) => setCustomEndDate(e.target.value)}
-                        className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs text-[#001E36] focus:outline-none focus:ring-1 focus:ring-[#FF6600] focus:border-[#FF6600] bg-slate-50/70"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Action Buttons */}
-                  <div className="flex items-center justify-end gap-2 pt-2.5 border-t border-slate-100 mt-3">
-                    <button
-                      type="button"
-                      onClick={() => setShowCustomModal(false)}
-                      className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveRange('custom');
-                        setShowCustomModal(false);
-                      }}
-                      className="px-3.5 py-1.5 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E55C00] active:scale-98 rounded-lg transition-all shadow-2xs cursor-pointer"
-                    >
-                      Terapkan Rentang
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
         </div>
       </div>

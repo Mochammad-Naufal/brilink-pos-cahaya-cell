@@ -34,7 +34,11 @@ import {
   Receipt
 } from 'lucide-react';
 import { Transaction, Outlet, OperationalAccount } from '../../types/dashboard';
-import { formatIDR } from '../../data/mockData';
+import { formatIDR } from '../../utils/format';
+import { addDays, longDate, todayIso } from '../../utils/dates';
+
+const todayLabel = longDate(todayIso());
+const yesterdayLabel = longDate(addDays(todayIso(), -1));
 import { SearchableDropdown, DropdownOption } from '../SearchableDropdown';
 
 interface TransactionsViewProps {
@@ -160,14 +164,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
 
   // Active labels synced from Header Dashboard
   const activeOutletLabel = useMemo(() => {
-    if (selectedOutletId === 'all') return 'Semua Outlet (4 Gerai)';
+    if (selectedOutletId === 'all') return `Semua Outlet (${outlets.length} Gerai)`;
     const found = outlets.find(o => o.id === selectedOutletId);
     return found ? found.name : 'Semua Outlet';
   }, [outlets, selectedOutletId]);
 
   const activePeriodLabel = useMemo(() => {
     switch (selectedPeriod) {
-      case 'today': return 'Hari Ini (11 Okt)';
+      case 'today': return 'Hari Ini';
       case '7d': return '7 Hari Terakhir';
       case '30d': return '30 Hari Terakhir';
       case 'custom': return 'Rentang Kustom';
@@ -292,10 +296,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
         return false;
       }
 
-      // 7. Date / Period Filter (Mengikuti Header Dashboard)
-      if (selectedPeriod === 'today' && t.date !== '11 Okt 2026') return false;
-      if (selectedPeriod === 'yesterday' && t.date !== '10 Okt 2026') return false;
-      if (selectedPeriod === '7d' && !['11 Okt 2026', '10 Okt 2026', '09 Okt 2026'].includes(t.date || '')) return false;
+      // Periode sudah disaring oleh server sesuai pilihan di header dashboard.
 
       // 8. Advanced: Only Rapid Repeat (< 1 min)
       if (onlyRapidRepeat && !t.rapidRepeat) return false;
@@ -330,7 +331,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     const dateMap = new Map<string, Transaction[]>();
 
     filteredTransactions.forEach((tx) => {
-      const d = tx.date || '11 Okt 2026';
+      const d = tx.date || '-';
       if (!dateMap.has(d)) {
         const list: Transaction[] = [];
         dateMap.set(d, list);
@@ -374,10 +375,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       // 6. Operational Account filter
       if (selectedAccount !== 'all' && t.operationalAccountId !== selectedAccount) return false;
 
-      // 7. Date / Period Filter (Mengikuti Header Dashboard)
-      if (selectedPeriod === 'today' && t.date !== '11 Okt 2026') return false;
-      if (selectedPeriod === 'yesterday' && t.date !== '10 Okt 2026') return false;
-      if (selectedPeriod === '7d' && !['11 Okt 2026', '10 Okt 2026', '09 Okt 2026'].includes(t.date || '')) return false;
+      // Periode sudah disaring oleh server sesuai pilihan di header dashboard.
 
       return true;
     });
@@ -1038,8 +1036,8 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <tbody className="divide-y divide-slate-100 text-xs">
                 {groupedTransactions.map((group) => {
                   const groupTotal = group.transactions.reduce((acc, t) => acc + (t.amount || 0), 0);
-                  const isToday = group.date.includes('11 Okt');
-                  const isYesterday = group.date.includes('10 Okt');
+                  const isToday = group.date === todayLabel;
+                  const isYesterday = group.date === yesterdayLabel;
                   const dateHeading = isToday ? `Hari Ini — ${group.date}` : isYesterday ? `Kemarin — ${group.date}` : group.date;
 
                   return (
@@ -1253,7 +1251,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                     </span>
                   </div>
                   <p className="text-xs text-slate-300 mt-0.5">
-                    {activeDrawerTx.outletName} · {activeDrawerTx.date || '11 Okt 2026'}, {activeDrawerTx.timeExact || activeDrawerTx.timestamp}
+                    {activeDrawerTx.outletName} · {activeDrawerTx.date || '-'}, {activeDrawerTx.timeExact || activeDrawerTx.timestamp}
                   </p>
                 </div>
               </div>

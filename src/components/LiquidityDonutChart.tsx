@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, CheckCircle2 } from 'lucide-react';
-import { formatIDR } from '../data/mockData';
+import { CheckCircle2 } from 'lucide-react';
+import { formatIDR } from '../utils/format';
 
 interface LiquidityDonutChartProps {
   cashBalance: number;
   digitalBalance: number;
+  accounts: Array<{ id: string; label: string; amount: number }>;
   isLoading?: boolean;
 }
 
@@ -21,62 +22,33 @@ interface LiquidityItem {
 export const LiquidityDonutChart: React.FC<LiquidityDonutChartProps> = ({
   cashBalance,
   digitalBalance,
+  accounts,
   isLoading = false,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const total = cashBalance + digitalBalance;
-  const cashPercent = total > 0 ? Math.round((cashBalance / total) * 100) : 34;
-  const digitalPercent = total > 0 ? 100 - cashPercent : 66;
+  const cashPercent = total > 0 ? Math.round((cashBalance / total) * 100) : 0;
+  const digitalPercent = total > 0 ? 100 - cashPercent : 0;
 
-  // Breakdown accounts matching actual balances (78% Bank, 22% Kas Fisik)
-  const items: LiquidityItem[] = [
-    {
-      id: 'britama',
-      label: 'BRI BritAma Ops',
-      category: 'bank',
-      percent: 29,
-      color: '#00529C',
-      hoverColor: '#0066C0',
-      amount: 45220500,
-    },
-    {
-      id: 'giro',
-      label: 'BRI Giro Settlement',
-      category: 'bank',
-      percent: 20,
-      color: '#0284C7',
-      hoverColor: '#0369A1',
-      amount: 32500000,
-    },
-    {
-      id: 'simpedes',
-      label: 'BRI Simpedes Cad.',
-      category: 'bank',
-      percent: 29,
-      color: '#001E36',
-      hoverColor: '#00335C',
-      amount: 46150000,
-    },
-    {
-      id: 'kas-pm',
-      label: 'Kas Laci Ps. Minggu',
-      category: 'cash',
-      percent: 9,
-      color: '#FF6600',
-      hoverColor: '#FF7A1A',
-      amount: 14500000,
-    },
-    {
-      id: 'kas-lain',
-      label: 'Kas Laci Gerai Lain',
-      category: 'cash',
-      percent: 13,
-      color: '#EA580C',
-      hoverColor: '#C2410C',
-      amount: 20350000,
-    },
+  const BANK_COLORS: Array<[string, string]> = [
+    ['#00529C', '#0066C0'],
+    ['#0284C7', '#0369A1'],
+    ['#001E36', '#00335C'],
+    ['#38BDF8', '#0EA5E9'],
   ];
+  const sources = [
+    ...accounts
+      .filter((a) => a.amount > 0)
+      .map((a, i) => ({ id: a.id, label: a.label, category: 'bank' as const, amount: a.amount, color: BANK_COLORS[i % BANK_COLORS.length][0], hoverColor: BANK_COLORS[i % BANK_COLORS.length][1] })),
+    ...(cashBalance > 0
+      ? [{ id: 'kas-laci', label: 'Kas Fisik Laci', category: 'cash' as const, amount: cashBalance, color: '#FF6600', hoverColor: '#FF7A1A' }]
+      : []),
+  ];
+  const items: LiquidityItem[] = sources.map((x) => ({
+    ...x,
+    percent: total > 0 ? Math.round((x.amount / total) * 100) : 0,
+  }));
 
   // Helper for compact IDR
   const formatCompact = (val: number): string => {
@@ -128,13 +100,6 @@ export const LiquidityDonutChart: React.FC<LiquidityDonutChartProps> = ({
               Realtime
             </span>
           </div>
-          <button
-            onClick={() => alert('Detail rasio kas fisik laci vs saldo rekening BRI')}
-            className="text-slate-400 hover:text-[#001E36] p-1 hover:bg-slate-50 rounded-lg transition-colors"
-            title="Detail Likuiditas"
-          >
-            <ArrowUpRight className="w-4 h-4" />
-          </button>
         </div>
         <p className="text-[10px] text-slate-400">Rasio persebaran dana di rekening BRI dan kas fisik laci</p>
 
@@ -291,7 +256,7 @@ export const LiquidityDonutChart: React.FC<LiquidityDonutChartProps> = ({
         <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500">
           <span className="flex items-center gap-1 font-medium text-slate-600">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            Ambang Likuiditas Aman
+            Komposisi saat ini
           </span>
           <span className="font-bold text-[#001E36]">{cashPercent}% Tunai : {digitalPercent}% Bank</span>
         </div>

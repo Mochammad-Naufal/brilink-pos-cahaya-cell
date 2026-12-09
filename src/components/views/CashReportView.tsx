@@ -30,14 +30,18 @@ import {
   Eye,
   Globe,
 } from 'lucide-react';
-import { Outlet, OperationalAccount, ShiftAuditRecord } from '../../types/dashboard';
-import { formatIDR, mockShiftAuditRecords, mockAccountMutations } from '../../data/mockData';
+import { Outlet, OperationalAccount, ShiftAuditRecord, AccountMutationRecord } from '../../types/dashboard';
+import { formatIDR } from '../../utils/format';
 
 interface CashReportViewProps {
   selectedOutletId: string;
   selectedPeriod: string;
   outlets: Outlet[];
   accounts: OperationalAccount[];
+  shifts: ShiftAuditRecord[];
+  mutations: AccountMutationRecord[];
+  /** Owner menandai selisih shift ditinjau/selesai (penanda saja, pembukuan tidak berubah). */
+  onReviewShift: (shiftId: string, status: 'REVIEWED' | 'RESOLVED', note?: string) => Promise<void>;
   isLoading?: boolean;
   navigationContext?: Record<string, string | number | boolean> | null;
 }
@@ -47,6 +51,9 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
   selectedPeriod,
   outlets,
   accounts,
+  shifts: allShifts,
+  mutations,
+  onReviewShift,
   isLoading = false,
   navigationContext = null,
 }) => {
@@ -57,10 +64,17 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
   const [activeTab, setActiveTab] = useState<'shifts' | 'global' | 'mutations'>('shifts');
 
   // State untuk perbaikan audit kas (UI Only Modal & Toast)
-  const [remediationModalType, setRemediationModalType] = useState<'discrepancy' | 'overdue' | null>(null);
-  const [selectedRemediationAction, setSelectedRemediationAction] = useState<string>('adjust_expense');
-  const [remediationNotes, setRemediationNotes] = useState<string>('Ditemukan selisih fisik kas vs pencatatan sistem POS EDC 2 (-Rp 50.000). Tiket investigasi dibuat.');
   const [selectedDetailShift, setSelectedDetailShift] = useState<ShiftAuditRecord | null>(null);
+  const [reviewNote, setReviewNote] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const submitReview = async (status: 'REVIEWED' | 'RESOLVED') => {
+    if (!selectedDetailShift) return;
+    setReviewBusy(true);
+    await onReviewShift(selectedDetailShift.id, status, reviewNote.trim() || undefined);
+    setReviewBusy(false);
+    setReviewNote('');
+    setSelectedDetailShift(null);
+  };
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const shiftsSectionRef = useRef<HTMLDivElement>(null);
 
@@ -76,13 +90,10 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
       setStatusFilter(navigationContext.statusFilter as any);
     }
     if (navigationContext.shiftId) {
-      const shift = mockShiftAuditRecords.find(s => s.id === navigationContext.shiftId);
+      const shift = allShifts.find(s => s.id === navigationContext.shiftId);
       if (shift) {
         setSelectedDetailShift(shift);
       }
-    }
-    if (navigationContext.openRemediation) {
-      setRemediationModalType('discrepancy');
     }
     if (navigationContext.cashierName) {
       setSearchQuery(navigationContext.cashierName as string);
@@ -99,11 +110,11 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
     if (status === 'discrepancy') {
       setStatusFilter('discrepancy');
       setActiveTab('shifts');
-      setRemediationModalType('discrepancy');
+      scrollToShifts();
     } else if (status === 'overdue') {
       setStatusFilter('overdue');
       setActiveTab('shifts');
-      setRemediationModalType('overdue');
+      scrollToShifts();
     } else if (status === 'balanced') {
       setStatusFilter(statusFilter === 'balanced' ? 'all' : 'balanced');
       setActiveTab('shifts');
@@ -146,8 +157,8 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
   // Hitung jumlah shift aktual untuk setiap status berdasarkan filter outlet saat ini
   const statusCounts = useMemo(() => {
     const shifts = isAllOutlets 
-      ? mockShiftAuditRecords 
-      : mockShiftAuditRecords.filter((s) => s.outletId === currentOutlet?.id);
+      ? allShifts 
+      : allShifts.filter((s) => s.outletId === currentOutlet?.id);
     
     return {
       all: shifts.length,
@@ -226,7 +237,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
 
   // 1. Data shift terfilter
   const displayShifts = useMemo(() => {
-    return mockShiftAuditRecords.filter((s) => {
+    return allShifts.filter((s) => {
       // Filter outlet jika mode single outlet
       if (!isAllOutlets && currentOutlet) {
         if (s.outletId !== currentOutlet.id) return false;
@@ -261,7 +272,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
 
   // 2. Data mutasi terfilter
   const displayMutations = useMemo(() => {
-    return mockAccountMutations.filter((m) => {
+    return mutations.filter((m) => {
       if (!isAllOutlets && currentOutlet) {
         if (m.outletId !== currentOutlet.id) return false;
       }
@@ -288,18 +299,18 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
       const totalSystemCash = outlets.reduce((acc, o) => acc + o.cashBalance, 0);
       const totalDigitalBalance = accounts.reduce((acc, a) => acc + a.balance, 0);
 
-      const allClosed = mockShiftAuditRecords.filter((s) => s.status === 'closed');
+      const allClosed = allShifts.filter((s) => s.status === 'closed');
       const totalVariance = allClosed.reduce((acc, s) => acc + (s.variance || 0), 0);
       const totalActualCash = totalSystemCash + totalVariance;
 
-      const totalCashIn = mockShiftAuditRecords.reduce((acc, s) => acc + s.cashIn, 0);
-      const totalCashOut = mockShiftAuditRecords.reduce((acc, s) => acc + s.cashOut, 0);
-      const totalStartingCash = mockShiftAuditRecords.reduce((acc, s) => acc + s.startingCash, 0);
+      const totalCashIn = allShifts.reduce((acc, s) => acc + s.cashIn, 0);
+      const totalCashOut = allShifts.reduce((acc, s) => acc + s.cashOut, 0);
+      const totalStartingCash = allShifts.reduce((acc, s) => acc + s.startingCash, 0);
 
       const closedBalancedCount = allClosed.filter((s) => s.variance === 0).length;
       const closedDiscrepancyCount = allClosed.filter((s) => (s.variance || 0) !== 0).length;
-      const openShiftsCount = mockShiftAuditRecords.filter((s) => s.status === 'open').length;
-      const overdueShiftsCount = mockShiftAuditRecords.filter((s) => s.status === 'overdue').length;
+      const openShiftsCount = allShifts.filter((s) => s.status === 'open').length;
+      const overdueShiftsCount = allShifts.filter((s) => s.status === 'overdue').length;
 
       return {
         systemCash: totalSystemCash,
@@ -316,13 +327,13 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
         closedDiscrepancyCount,
         openShiftsCount,
         overdueShiftsCount,
-        totalShifts: mockShiftAuditRecords.length,
+        totalShifts: allShifts.length,
       };
     }
 
     if (!currentOutlet) return null;
 
-    const outletShifts = mockShiftAuditRecords.filter((s) => s.outletId === currentOutlet.id);
+    const outletShifts = allShifts.filter((s) => s.outletId === currentOutlet.id);
     const totalStarting = outletShifts.reduce((acc, s) => acc + s.startingCash, 0);
     const totalCashIn = outletShifts.reduce((acc, s) => acc + s.cashIn, 0);
     const totalCashOut = outletShifts.reduce((acc, s) => acc + s.cashOut, 0);
@@ -359,7 +370,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
   // 4. Matriks ringkasan per outlet (Khusus Mode Semua Outlet)
   const outletMatrixData = useMemo(() => {
     return outlets.map((outlet) => {
-      const outletShifts = mockShiftAuditRecords.filter((s) => s.outletId === outlet.id);
+      const outletShifts = allShifts.filter((s) => s.outletId === outlet.id);
       const closedShifts = outletShifts.filter((s) => s.status === 'closed');
       const outletVariance = closedShifts.reduce((acc, s) => acc + (s.variance || 0), 0);
       const hasOverdue = outletShifts.some((s) => s.status === 'overdue');
@@ -380,7 +391,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
   const globalOutletSummary = useMemo(() => {
     const targetOutlets = isAllOutlets ? outlets : outlets.filter((o) => o.id === selectedOutletId);
     return targetOutlets.map((outlet) => {
-      const outletShifts = mockShiftAuditRecords.filter((s) => s.outletId === outlet.id);
+      const outletShifts = allShifts.filter((s) => s.outletId === outlet.id);
       const closedShifts = outletShifts.filter((s) => s.status === 'closed');
       const openShifts = outletShifts.filter((s) => s.status === 'open');
       const overdueShifts = outletShifts.filter((s) => s.status === 'overdue');
@@ -435,9 +446,20 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
   }, [globalOutletSummary]);
 
   // Handler Export & Print
-  const handleExport = (type: 'pdf' | 'excel' | 'print') => {
-    const target = isAllOutlets ? 'Semua Outlet (Konsolidasi)' : currentOutlet?.name || 'Gerai';
-    alert(`Laporan kas & rekonsiliasi untuk ${target} berhasil disiapkan dalam format ${type.toUpperCase()}.`);
+  const handleExport = (type: 'excel' | 'print') => {
+    if (type === 'print') {
+      window.print();
+      return;
+    }
+    const q = (v: string | number | null | undefined) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = ['Tanggal', 'Shift', 'Kasir', 'Saldo awal', 'Kas masuk', 'Kas keluar', 'Saldo sistem', 'Saldo aktual', 'Selisih laci', 'Status', 'Catatan'];
+    const lines = displayShifts.map((r) => [r.date, r.shiftName, r.cashierName, r.startingCash, r.cashIn, r.cashOut, r.systemCash, r.actualCash, r.variance, r.reconciliationStatus, r.notes].map(q).join(','));
+    const blob = new Blob(['\uFEFF' + [header.map(q).join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'laporan-shift.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
   };
 
   // =========================================================================
@@ -546,19 +568,10 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
             <button
               onClick={() => handleExport('excel')}
               className="flex-1 sm:flex-initial justify-center bg-white/10 hover:bg-white/20 active:scale-95 text-white border border-white/20 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl text-[11px] sm:text-xs font-bold transition-all hover:shadow-md backdrop-blur-md flex items-center gap-1.5 sm:gap-2 cursor-pointer shadow-xs shrink-0"
-              title="Unduh laporan dalam format Excel"
+              title="Unduh daftar shift (CSV, bisa dibuka di Excel)"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" />
               <span>Excel</span>
-            </button>
-
-            <button
-              onClick={() => handleExport('pdf')}
-              className="flex-1 sm:flex-initial justify-center bg-white/10 hover:bg-white/20 active:scale-95 text-white border border-white/20 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl text-[11px] sm:text-xs font-bold transition-all hover:shadow-md backdrop-blur-md flex items-center gap-1.5 sm:gap-2 cursor-pointer shadow-xs shrink-0"
-              title="Unduh laporan dalam format PDF"
-            >
-              <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-400" />
-              <span>PDF</span>
             </button>
 
             <button
@@ -946,25 +959,21 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
 
             {/* Rincian Baris Bersih: Hapus kapsul bento-pod, ganti baris teks divide-y divide-slate-100 */}
             <div className="mt-3 divide-y divide-slate-100 text-xs">
-              <div className="py-2 flex items-center justify-between">
-                <span className="text-slate-500 font-medium">BritAma Bisnis</span>
-                <span className="font-extrabold text-[#001E36] tabular-nums whitespace-nowrap">
-                  Rp 45.220.500
-                </span>
-              </div>
-              <div className="py-2 flex items-center justify-between">
-                <span className="text-slate-500 font-medium">Simpedes Cadangan</span>
-                <span className="font-extrabold text-[#001E36] tabular-nums whitespace-nowrap">
-                  Rp 23.200.000
-                </span>
-              </div>
+              {accounts.map((acc) => (
+                <div key={acc.id} className="py-2 flex items-center justify-between">
+                  <span className="text-slate-500 font-medium">{`${acc.bankName} ${acc.accountType}`.trim()}</span>
+                  <span className="font-extrabold text-[#001E36] tabular-nums whitespace-nowrap">
+                    {formatIDR(acc.balance)}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
 
           {/* Footer Validasi */}
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
             <span className="text-slate-500 font-medium">Validasi:</span>
-            <span className="font-bold text-slate-700 text-[11px] truncate">Tervalidasi POS &amp; EDC</span>
+            <span className="font-bold text-slate-700 text-[11px] truncate">Dihitung dari jurnal POS</span>
           </div>
         </div>
 
@@ -1443,24 +1452,14 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                           <p className="line-clamp-2 text-xs text-slate-600 leading-relaxed" title={shift.notes || undefined}>
                             {shift.notes || '—'}
                           </p>
-                          {shift.status === 'closed' && (shift.variance || 0) !== 0 && (
+                          {shift.status === 'closed' && shift.hasVariance && shift.ownerReviewStatus !== 'RESOLVED' && (
                             <button
                               type="button"
-                              onClick={() => setRemediationModalType('discrepancy')}
+                              onClick={() => setSelectedDetailShift(shift)}
                               className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-all cursor-pointer shadow-2xs active:scale-95 whitespace-nowrap"
                             >
                               <AlertTriangle className="w-3 h-3 text-rose-600" />
-                              <span>Perbaiki Selisih</span>
-                            </button>
-                          )}
-                          {shift.status === 'overdue' && (
-                            <button
-                              type="button"
-                              onClick={() => setRemediationModalType('overdue')}
-                              className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold text-orange-700 bg-orange-50 hover:bg-orange-100 border border-orange-200 transition-all cursor-pointer shadow-2xs active:scale-95 whitespace-nowrap"
-                            >
-                              <Clock className="w-3 h-3 text-orange-600" />
-                              <span>Tindak Lanjut</span>
+                              <span>{shift.ownerReviewStatus === 'REVIEWED' ? 'Sudah ditinjau' : 'Tinjau selisih'}</span>
                             </button>
                           )}
                         </td>
@@ -1717,322 +1716,6 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
         )}
       </div>
 
-      {/* MODAL DIALOG INVESTIGASI & PERBAIKAN SELISIH KASIR (UI ONLY) */}
-      {remediationModalType === 'discrepancy' && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-xl overflow-hidden animate-in zoom-in-95 duration-200">
-            {/* Header Modal */}
-            <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between bg-slate-50/70">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center font-bold border border-rose-200/80 shadow-2xs">
-                  <AlertTriangle className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-extrabold text-[#001E36]">
-                      Investigasi &amp; Perbaikan Selisih Kas
-                    </h3>
-                    <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">
-                      Perlu Tindakan Owner
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Rekonsiliasi fisik laci kasir vs pencatatan transaksi POS
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRemediationModalType(null)}
-                className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Konten Modal */}
-            <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
-              {/* Ringkasan Shift Berselisih */}
-              <div className="bg-slate-50 rounded-xl p-4 border border-slate-200/80 space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <div>
-                    <span className="text-slate-500 block text-[10px] font-bold uppercase tracking-wider">
-                      Gerai &amp; Kasir
-                    </span>
-                    <span className="font-extrabold text-[#001E36]">
-                      Outlet Kebayoran Lama (BRT-KL-03)
-                    </span>
-                    <span className="text-slate-600 block text-[11px]">
-                      Kasir: Rian Pratama (KSR-KL-01) — Shift 1 Pagi
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-slate-500 block text-[10px] font-bold uppercase tracking-wider">
-                      Status Rekonsiliasi
-                    </span>
-                    <span className="inline-flex items-center gap-1 font-extrabold text-rose-700 text-xs">
-                      <AlertTriangle className="w-3.5 h-3.5" />
-                      Kurang Rp 50.000
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200/80 text-center">
-                  <div className="bg-white p-2 rounded-lg border border-slate-200/70">
-                    <span className="text-[10px] text-slate-400 block font-medium">Sistem POS</span>
-                    <span className="font-bold text-xs text-[#001E36] tabular-nums">Rp 6.950.000</span>
-                  </div>
-                  <div className="bg-white p-2 rounded-lg border border-slate-200/70">
-                    <span className="text-[10px] text-slate-400 block font-medium">Fisik Laci Kasir</span>
-                    <span className="font-bold text-xs text-[#00529C] tabular-nums">Rp 6.900.000</span>
-                  </div>
-                  <div className="bg-rose-50 p-2 rounded-lg border border-rose-200/80">
-                    <span className="text-[10px] text-rose-600 block font-bold">Selisih Kas</span>
-                    <span className="font-extrabold text-xs text-rose-700 tabular-nums">- Rp 50.000</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Pilihan Opsi Tindakan Perbaikan */}
-              <div>
-                <label className="text-xs font-extrabold text-[#001E36] block mb-2">
-                  Pilih Skema Perbaikan &amp; Rekonsiliasi:
-                </label>
-                <div className="space-y-2">
-                  <label className={`flex items-start gap-3 p-3 rounded-xl border text-xs cursor-pointer transition-all ${
-                    selectedRemediationAction === 'adjust_expense'
-                      ? 'border-[#00529C] bg-blue-50/40 ring-1 ring-[#00529C]'
-                      : 'border-slate-200 hover:border-slate-300 bg-white'
-                  }`}>
-                    <input
-                      type="radio"
-                      name="remediation_action"
-                      checked={selectedRemediationAction === 'adjust_expense'}
-                      onChange={() => setSelectedRemediationAction('adjust_expense')}
-                      className="mt-0.5 text-[#00529C] focus:ring-[#00529C]"
-                    />
-                    <div>
-                      <span className="font-bold text-[#001E36] block">
-                        Koreksi Pembukuan Kas (Beban Selisih Operasional)
-                      </span>
-                      <span className="text-slate-500 text-[11px] block mt-0.5">
-                        Membukukan selisih -Rp 50.000 ke pos beban operasional selisih kas gerai agar saldo laci sinkron dengan kas fisik.
-                      </span>
-                    </div>
-                  </label>
-
-                  <label className={`flex items-start gap-3 p-3 rounded-xl border text-xs cursor-pointer transition-all ${
-                    selectedRemediationAction === 'charge_cashier'
-                      ? 'border-[#00529C] bg-blue-50/40 ring-1 ring-[#00529C]'
-                      : 'border-slate-200 hover:border-slate-300 bg-white'
-                  }`}>
-                    <input
-                      type="radio"
-                      name="remediation_action"
-                      checked={selectedRemediationAction === 'charge_cashier'}
-                      onChange={() => setSelectedRemediationAction('charge_cashier')}
-                      className="mt-0.5 text-[#00529C] focus:ring-[#00529C]"
-                    />
-                    <div>
-                      <span className="font-bold text-[#001E36] block">
-                        Bebankan ke Kasir Bertugas (Ganti Kasir)
-                      </span>
-                      <span className="text-slate-500 text-[11px] block mt-0.5">
-                        Kekurangan kas akan ditagihkan dan dipotong dari insentif/serah terima kasir Rian Pratama pada shift berikutnya.
-                      </span>
-                    </div>
-                  </label>
-
-                  <label className={`flex items-start gap-3 p-3 rounded-xl border text-xs cursor-pointer transition-all ${
-                    selectedRemediationAction === 'investigate_supervisor'
-                      ? 'border-[#00529C] bg-blue-50/40 ring-1 ring-[#00529C]'
-                      : 'border-slate-200 hover:border-slate-300 bg-white'
-                  }`}>
-                    <input
-                      type="radio"
-                      name="remediation_action"
-                      checked={selectedRemediationAction === 'investigate_supervisor'}
-                      onChange={() => setSelectedRemediationAction('investigate_supervisor')}
-                      className="mt-0.5 text-[#00529C] focus:ring-[#00529C]"
-                    />
-                    <div>
-                      <span className="font-bold text-[#001E36] block">
-                        Terbitkan Tiket Investigasi ke Supervisor Gerai
-                      </span>
-                      <span className="text-slate-500 text-[11px] block mt-0.5">
-                        Kirim formulir audit ulang fisik dan pemeriksaan log transaksi EDC/POS kepada penanggung jawab gerai.
-                      </span>
-                    </div>
-                  </label>
-                </div>
-              </div>
-
-              {/* Catatan Investigasi */}
-              <div>
-                <label className="text-xs font-extrabold text-[#001E36] block mb-1.5">
-                  Catatan Rekonsiliasi &amp; Investigasi:
-                </label>
-                <textarea
-                  value={remediationNotes}
-                  onChange={(e) => setRemediationNotes(e.target.value)}
-                  rows={2}
-                  className="w-full text-xs rounded-xl border border-slate-200 p-2.5 focus:border-[#00529C] focus:ring-1 focus:ring-[#00529C] focus:outline-none"
-                  placeholder="Tuliskan catatan tindak lanjut..."
-                />
-              </div>
-            </div>
-
-            {/* Footer Modal */}
-            <div className="px-6 py-3.5 border-t border-slate-200/80 bg-slate-50/70 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setRemediationModalType(null);
-                  scrollToShifts();
-                }}
-                className="text-xs font-bold text-slate-600 hover:text-[#001E36] px-3 py-2 rounded-lg hover:bg-slate-200/50 transition-colors cursor-pointer"
-              >
-                Lihat di Tabel Shift
-              </button>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRemediationModalType(null)}
-                  className="text-xs font-semibold text-slate-600 px-3.5 py-2 rounded-lg border border-slate-300 hover:bg-slate-100 transition-colors cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRemediationModalType(null);
-                    setToastMessage('Perbaikan rekonsiliasi kas selisih -Rp 50.000 berhasil diterapkan secara administratif.');
-                    setTimeout(() => setToastMessage(null), 4000);
-                  }}
-                  className="text-xs font-bold text-white bg-[#00529C] hover:bg-[#003d75] px-4 py-2 rounded-lg shadow-sm transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Terapkan Perbaikan</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL DIALOG TINDAK LANJUT SHIFT TERLAMBAT (UI ONLY) */}
-      {remediationModalType === 'overdue' && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200">
-            {/* Header Modal */}
-            <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between bg-slate-50/70">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-orange-100 text-[#E65500] flex items-center justify-center font-bold border border-orange-200/80 shadow-2xs">
-                  <Clock className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-extrabold text-[#001E36]">
-                      Tindak Lanjut Shift Terlambat (Overdue)
-                    </h3>
-                    <span className="text-[10px] font-bold text-orange-700 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-full">
-                      Terlambat 2 Jam
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Peringatan disiplin serah terima kasir kas laci
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRemediationModalType(null)}
-                className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Konten Modal */}
-            <div className="p-6 space-y-4">
-              <div className="bg-slate-50 rounded-xl p-4 border border-slate-200/80 space-y-2 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Gerai:</span>
-                  <span className="font-extrabold text-[#001E36]">Outlet Tebet Raya (BRI-TB-02)</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Kasir:</span>
-                  <span className="font-bold text-slate-800">Siti Rahmawati (KSR-TB-01)</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Jadwal Shift:</span>
-                  <span className="font-medium text-slate-700">Shift 1 — Pagi (07:00 - 15:00 WIB)</span>
-                </div>
-                <div className="flex justify-between pt-2 border-t border-slate-200">
-                  <span className="text-slate-500">Estimasi Saldo Kas Fisik Sistem:</span>
-                  <span className="font-extrabold text-[#001E36] tabular-nums">Rp 8.250.000</span>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-extrabold text-[#001E36] block mb-2">
-                  Tindakan Perbaikan / Resolusi:
-                </label>
-                <div className="space-y-2 text-xs">
-                  <div className="p-3 rounded-xl border border-slate-200 bg-white flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-[#001E36] block">Kirim Peringatan Notifikasi Kasir</span>
-                      <span className="text-slate-500 text-[11px] block">Kirim pesan pengingat ke aplikasi POS kasir untuk segera tutup shift.</span>
-                    </div>
-                  </div>
-                  <div className="p-3 rounded-xl border border-slate-200 bg-white flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-[#001E36] block">Minta Serah Terima Darurat</span>
-                      <span className="text-slate-500 text-[11px] block">Tugaskan kasir shift berikutnya mengambil alih laci kas.</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Footer Modal */}
-            <div className="px-6 py-3.5 border-t border-slate-200/80 bg-slate-50/70 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setRemediationModalType(null);
-                  scrollToShifts();
-                }}
-                className="text-xs font-bold text-slate-600 hover:text-[#001E36] px-3 py-2 rounded-lg hover:bg-slate-200/50 transition-colors cursor-pointer"
-              >
-                Lihat di Tabel Shift
-              </button>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRemediationModalType(null)}
-                  className="text-xs font-semibold text-slate-600 px-3.5 py-2 rounded-lg border border-slate-300 hover:bg-slate-100 transition-colors cursor-pointer"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRemediationModalType(null);
-                    setToastMessage('Notifikasi peringatan tutup shift berhasil dikirim ke kasir Siti Rahmawati.');
-                    setTimeout(() => setToastMessage(null), 4000);
-                  }}
-                  className="text-xs font-bold text-white bg-[#FF6600] hover:bg-[#e05a00] px-4 py-2 rounded-lg shadow-sm transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Kirim Notifikasi Kasir</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* MODAL DETAIL REKAP AUDIT KAS SHIFT */}
       {selectedDetailShift && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
@@ -2244,6 +1927,45 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                 )}
               </div>
 
+              {selectedDetailShift.status === 'closed' && selectedDetailShift.hasVariance && (
+                <div className="p-3.5 bg-rose-50/50 rounded-xl border border-rose-200/80 text-xs space-y-2">
+                  <div className="font-extrabold text-rose-900">
+                    Tinjauan Owner:{' '}
+                    {selectedDetailShift.ownerReviewStatus === 'RESOLVED' ? 'Selesai' : selectedDetailShift.ownerReviewStatus === 'REVIEWED' ? 'Sudah ditinjau, masih dipantau' : 'Belum ditinjau'}
+                  </div>
+                  <p className="text-slate-600">Selisih sudah dibukukan saat kasir menutup shift. Tombol di bawah hanya menandai status tinjauan Anda dan tidak mengubah saldo.</p>
+                  {selectedDetailShift.ownerReviewStatus !== 'RESOLVED' && (
+                    <>
+                      <input
+                        value={reviewNote}
+                        onChange={(e) => setReviewNote(e.target.value)}
+                        maxLength={300}
+                        placeholder="Catatan tinjauan (opsional)"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-[#001E36]"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={reviewBusy}
+                          onClick={() => void submitReview('REVIEWED')}
+                          className="text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 px-3 py-2 rounded-lg disabled:opacity-60 cursor-pointer"
+                        >
+                          Tandai sudah ditinjau
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reviewBusy}
+                          onClick={() => void submitReview('RESOLVED')}
+                          className="text-xs font-bold text-white bg-[#00529C] hover:bg-[#003d75] px-3 py-2 rounded-lg disabled:opacity-60 cursor-pointer"
+                        >
+                          Tandai selesai
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
               {/* Catatan Sesi Shift */}
               <div className="p-3.5 bg-slate-50/80 rounded-xl border border-slate-200/90 text-xs">
                 <div className="flex items-center gap-1.5 text-slate-500 font-bold text-[10px] uppercase tracking-wider mb-1.5">
@@ -2272,32 +1994,6 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
               </button>
 
               <div className="flex items-center gap-2">
-                {selectedDetailShift.status === 'closed' && (selectedDetailShift.variance || 0) !== 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedDetailShift(null);
-                      setRemediationModalType('discrepancy');
-                    }}
-                    className="text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 px-3.5 py-2 rounded-xl transition-all cursor-pointer shadow-xs flex items-center gap-1.5 active:scale-95"
-                  >
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    <span>Perbaiki Selisih</span>
-                  </button>
-                )}
-                {selectedDetailShift.status === 'overdue' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedDetailShift(null);
-                      setRemediationModalType('overdue');
-                    }}
-                    className="text-xs font-bold text-white bg-[#FF6600] hover:bg-[#e05a00] px-3.5 py-2 rounded-xl transition-all cursor-pointer shadow-xs flex items-center gap-1.5 active:scale-95"
-                  >
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Tindak Lanjut</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => setSelectedDetailShift(null)}

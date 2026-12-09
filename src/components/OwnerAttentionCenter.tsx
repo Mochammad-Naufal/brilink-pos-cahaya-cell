@@ -10,7 +10,6 @@ import {
   Banknote, 
   Receipt, 
   FileEdit, 
-  Trash2, 
   UserCheck, 
   Percent, 
   Wallet, 
@@ -33,9 +32,8 @@ import {
   OwnerActionType, 
   OwnerActionStatus, 
   OwnerMonitoringType,
-  AiOperationalSummaryData
 } from '../types/dashboard';
-import { formatIDR, getAiOperationalSummary } from '../data/mockData';
+import { formatIDR } from '../utils/format';
 import { 
   evaluateActionPriority, 
   sortActionsByPriority, 
@@ -73,7 +71,6 @@ export const OwnerAttentionCenter: React.FC<OwnerAttentionCenterProps> = ({
   const [selectedMonitoringItem, setSelectedMonitoringItem] = useState<OwnerMonitoringItem | null>(null);
   const [isActionsListModalOpen, setIsActionsListModalOpen] = useState<boolean>(false);
   const [isMonitoringListModalOpen, setIsMonitoringListModalOpen] = useState<boolean>(false);
-  const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
 
   // Period label formatter
   const periodLabel = useMemo(() => {
@@ -85,10 +82,6 @@ export const OwnerAttentionCenter: React.FC<OwnerAttentionCenterProps> = ({
     return '7 Hari Terakhir';
   }, [selectedPeriod]);
 
-  // AI Operational Summary Data (Dynamic according to period)
-  const aiData = useMemo(() => {
-    return getAiOperationalSummary(periodLabel);
-  }, [periodLabel]);
 
   // Filter pending action items
   const pendingActions = useMemo(() => {
@@ -262,86 +255,6 @@ export const OwnerAttentionCenter: React.FC<OwnerAttentionCenterProps> = ({
             </div>
           </div>
 
-          {/* Widget 2: AI Operational Summary (Ringkasan AI — Compact Teaser Card) */}
-          <div className="flex flex-col bg-[#FAF8FF] rounded-2xl sm:rounded-3xl p-3 sm:p-3.5 border border-[#DDD6FE] shadow-none">
-            {/* A. Header Ringkas */}
-            <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#DDD6FE]/60 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-5 h-5 rounded-md bg-[#EDE9FE] text-[#7C3AED] flex items-center justify-center shrink-0 aspect-square">
-                  <Sparkles className="w-3 h-3 shrink-0" />
-                </div>
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <h3 className="text-xs sm:text-[13px] font-extrabold text-[#001E36] tracking-tight truncate">
-                    Ringkasan AI
-                  </h3>
-                  <span className="px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-[#EDE9FE] text-[#7C3AED] border border-[#DDD6FE] whitespace-nowrap uppercase tracking-wider">
-                    Preview AI
-                  </span>
-                </div>
-              </div>
-
-              {/* Waktu Pembaruan */}
-              <div className="flex items-center gap-1 text-[10px] text-slate-400 font-medium whitespace-nowrap">
-                <Clock className="w-2.5 h-2.5 text-slate-300 shrink-0" />
-                <span>Diperbarui {aiData.lastUpdated}</span>
-              </div>
-            </div>
-
-            {/* Content Body: Ringkas & Kompak */}
-            <div className="space-y-2">
-              {/* B. Ringkasan Operasional Singkat (Maksimal 2-3 kalimat / Line Clamp 2) */}
-              <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">
-                {aiData.conditionOverview}
-              </p>
-
-              {/* C. Sorotan Utama (Maksimal 2 Sorotan Ringkas) */}
-              <div className="grid grid-cols-2 gap-1.5">
-                {aiData.keyInsights.slice(0, 2).map((insight) => (
-                  <div
-                    key={insight.id}
-                    className="bg-white/80 border border-purple-100/90 rounded-lg px-2.5 py-1.5 flex flex-col justify-between min-w-0"
-                  >
-                    <span className="text-[9.5px] font-semibold text-slate-500 truncate">
-                      {insight.title}
-                    </span>
-                    <span
-                      className={`text-xs font-extrabold tabular-nums truncate mt-0.5 ${
-                        (insight.nominal ?? 0) < 0 ? 'text-rose-600' : 'text-[#7C3AED]'
-                      }`}
-                    >
-                      {insight.nominal !== undefined ? formatIDR(insight.nominal) : insight.description}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {/* D. Rekomendasi Singkat (1 Rekomendasi Utama, Maks 1-2 Baris) */}
-              <div className="flex items-start gap-1.5 bg-white/70 border border-purple-100/80 rounded-lg px-2.5 py-1.5 text-[10.5px] text-slate-700">
-                <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
-                <p className="line-clamp-2 leading-snug">
-                  <span className="font-bold text-[#001E36]">Rekomendasi: </span>
-                  {aiData.suggestedActions[0]?.text || 'Prioritaskan pemeriksaan selisih kas dan evaluasi kebutuhan tambahan modal.'}
-                </p>
-              </div>
-            </div>
-
-            {/* E. Aksi: Tautan Analisis Lengkap */}
-            <div className="pt-2 mt-2 border-t border-[#DDD6FE]/60 flex items-center justify-between text-[11px] gap-2">
-              <span className="text-[10px] text-slate-400 font-medium">
-                {aiData.periodLabel}
-              </span>
-
-              <button
-                type="button"
-                onClick={() => setIsAiModalOpen(true)}
-                className="text-[11px] font-bold text-[#7C3AED] hover:text-[#6D28D9] flex items-center gap-1 cursor-pointer transition-colors group"
-              >
-                <span>Lihat Analisis Lengkap</span>
-                <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform shrink-0" />
-              </button>
-            </div>
-          </div>
-
         </div>
 
       </div>
@@ -420,20 +333,6 @@ export const OwnerAttentionCenter: React.FC<OwnerAttentionCenterProps> = ({
           }}
         />
       )}
-
-      {/* ======================================================== */}
-      {/* MODAL 5: ANALISIS OPERASIONAL AI LENGKAP                 */}
-      {/* ======================================================== */}
-      {isAiModalOpen && (
-        <AiDetailModal
-          aiData={aiData}
-          onClose={() => setIsAiModalOpen(false)}
-          onNavigate={(page) => {
-            setIsAiModalOpen(false);
-            onNavigate(page);
-          }}
-        />
-      )}
     </section>
   );
 };
@@ -474,7 +373,6 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({ item, onOpenDetail }) =
     modal_request: { label: 'Modal Kasir', icon: Banknote },
     expense_request: { label: 'Pengeluaran', icon: Receipt },
     tx_correction: { label: 'Koreksi Tx', icon: FileEdit },
-    tx_deletion: { label: 'Hapus Tx', icon: Trash2 },
     cash_variance: { label: 'Selisih Kas', icon: AlertTriangle }
   };
 
@@ -694,8 +592,7 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
   const isDecisionType = 
     item.type === 'modal_request' || 
     item.type === 'expense_request' || 
-    item.type === 'tx_correction' || 
-    item.type === 'tx_deletion';
+    item.type === 'tx_correction';
 
   return (
     <div className="flex flex-col h-full max-h-[92vh]">
@@ -945,36 +842,6 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
           </div>
         )}
 
-        {item.type === 'tx_deletion' && (
-          <div className="space-y-3">
-            <div className="bg-red-50/70 p-4 rounded-2xl border border-red-200">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-red-900">ID: {item.originalTxRef}</span>
-                <span className="text-xs font-bold text-red-700">{item.serviceName}</span>
-              </div>
-              <div className="text-2xl font-extrabold text-red-700 tabular-nums">
-                {formatIDR(item.amount || 0)}
-              </div>
-              <p className="text-xs text-red-800 mt-2">
-                Status: Permintaan penghapusan catatan transaksi ganda akibat kegagalan host.
-              </p>
-            </div>
-
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2">
-              <h5 className="font-bold text-[#001E36] flex items-center gap-1.5">
-                <Trash2 className="w-4 h-4 text-red-600 shrink-0" />
-                <span>Alasan Kasir</span>
-              </h5>
-              <p className="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                "{item.reason}"
-              </p>
-              <p className="text-[11px] text-slate-500">
-                Menyetujui akan menghapus entri transaksi ini dari laporan kasir dan mengembalikan saldo sistem.
-              </p>
-            </div>
-          </div>
-        )}
-
         {item.type === 'cash_variance' && (
           <div className="space-y-3">
             <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-200">
@@ -1204,7 +1071,6 @@ const ActionsListModal: React.FC<ActionsListModalProps> = ({
     modal_request: { label: 'Modal Kasir', icon: Banknote },
     expense_request: { label: 'Pengeluaran', icon: Receipt },
     tx_correction: { label: 'Koreksi Tx', icon: FileEdit },
-    tx_deletion: { label: 'Hapus Tx', icon: Trash2 },
     cash_variance: { label: 'Selisih Kas', icon: AlertTriangle }
   };
 
@@ -1289,7 +1155,7 @@ const ActionsListModal: React.FC<ActionsListModalProps> = ({
                 >
                   Semua ({categoryCounts.all})
                 </button>
-                {(['modal_request', 'expense_request', 'tx_correction', 'tx_deletion', 'cash_variance'] as OwnerActionType[]).map((cat) => {
+                {(['modal_request', 'expense_request', 'tx_correction', 'cash_variance'] as OwnerActionType[]).map((cat) => {
                   const conf = typeConfig[cat];
                   const count = categoryCounts[cat] || 0;
                   if (count === 0) return null;
@@ -1959,189 +1825,6 @@ const MonitoringListModal: React.FC<MonitoringListModalProps> = ({
             type="button"
             onClick={onClose}
             className="px-5 py-2 rounded-xl bg-[#001E36] hover:bg-[#002b4d] text-white font-bold text-xs transition-colors cursor-pointer ml-auto"
-          >
-            Tutup
-          </button>
-        </div>
-
-      </div>
-    </div>
-  );
-};
-
-// =====================================================================
-// SUBKOMPONEN 8: AI DETAIL MODAL (Analisis Operasional AI Lengkap)
-// =====================================================================
-
-interface AiDetailModalProps {
-  aiData: AiOperationalSummaryData;
-  onClose: () => void;
-  onNavigate: (page: string) => void;
-}
-
-const AiDetailModal: React.FC<AiDetailModalProps> = ({ aiData, onClose, onNavigate }) => {
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-      <div 
-        className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0 bg-[#FAF8FF]">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[#EDE9FE] text-[#7C3AED] flex items-center justify-center shrink-0 aspect-square shadow-2xs">
-              <Sparkles className="w-4 h-4 shrink-0" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#7C3AED]">
-                  AI Operational Intelligence
-                </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EDE9FE] text-[#7C3AED] border border-[#DDD6FE] whitespace-nowrap">
-                  Simulasi Analisis
-                </span>
-              </div>
-              <h3 className="text-base font-extrabold text-[#001E36] truncate">
-                Analisis Operasional AI Lengkap
-              </h3>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors shrink-0 aspect-square cursor-pointer"
-          >
-            <X className="w-4 h-4 shrink-0" />
-          </button>
-        </div>
-
-        {/* Body Modal (Scrollable) */}
-        <div className="p-5 overflow-y-auto space-y-4 text-xs sm:text-sm">
-          
-          {/* 1. Ringkasan Eksekutif */}
-          <div className="bg-[#FAF8FF] p-4 rounded-2xl border border-[#DDD6FE]">
-            <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#DDD6FE]/60">
-              <span className="text-xs font-bold text-[#7C3AED] uppercase tracking-wider">
-                Ringkasan Eksekutif Operasional
-              </span>
-              <span className="text-[11px] text-slate-500 font-medium">
-                Periode: {aiData.periodLabel}
-              </span>
-            </div>
-            <p className="text-xs text-slate-700 leading-relaxed">
-              {aiData.conditionOverview}
-            </p>
-          </div>
-
-          {/* 2. Analisis Keuangan & Likuiditas */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h5 className="font-bold text-[#001E36] flex items-center gap-1.5">
-                <Wallet className="w-4 h-4 text-[#00529C] shrink-0" />
-                <span>Analisis Keuangan & Likuiditas Kas</span>
-              </h5>
-              <button
-                type="button"
-                onClick={() => onNavigate('reports')}
-                className="text-[11px] font-bold text-[#00529C] hover:underline cursor-pointer"
-              >
-                Buka di Laporan Kas →
-              </button>
-            </div>
-            
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                <span className="text-[10px] text-slate-400 font-bold block uppercase">Komposisi Likuiditas</span>
-                <span className="font-extrabold text-[#001E36] block mt-0.5">{aiData.financialAnalysis?.cashDrawerRatio}</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                <span className="text-[10px] text-slate-400 font-bold block uppercase">Ketahanan Kas</span>
-                <span className="font-extrabold text-[#001E36] block mt-0.5">{aiData.financialAnalysis?.safeOperationalDays}</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                <span className="text-[10px] text-slate-400 font-bold block uppercase">Status Cadangan</span>
-                <span className="font-extrabold text-amber-700 block mt-0.5">{aiData.financialAnalysis?.liquidityStatus}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* 3. Analisis Transaksi & Biaya Admin */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h5 className="font-bold text-[#001E36] flex items-center gap-1.5">
-                <TrendingUp className="w-4 h-4 text-[#7C3AED] shrink-0" />
-                <span>Analisis Transaksi & Perilaku Layanan</span>
-              </h5>
-              <button
-                type="button"
-                onClick={() => onNavigate('transactions')}
-                className="text-[11px] font-bold text-[#00529C] hover:underline cursor-pointer"
-              >
-                Buka di Transaksi →
-              </button>
-            </div>
-
-            <div className="space-y-1.5 text-xs text-slate-600">
-              <div className="p-2 rounded-lg bg-slate-50 border border-slate-100 flex items-start gap-2">
-                <Clock className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
-                <span><strong>Jam Sibuk:</strong> {aiData.transactionAnalysis?.peakHours}</span>
-              </div>
-              <div className="p-2 rounded-lg bg-slate-50 border border-slate-100 flex items-start gap-2">
-                <Percent className="w-3.5 h-3.5 text-blue-500 mt-0.5 shrink-0" />
-                <span><strong>Fee Khusus:</strong> {aiData.transactionAnalysis?.specialFeeImpact}</span>
-              </div>
-              <div className="p-2 rounded-lg bg-amber-50/60 border border-amber-200/70 flex items-start gap-2 text-amber-900">
-                <Hourglass className="w-3.5 h-3.5 text-amber-600 mt-0.5 shrink-0" />
-                <span><strong>Penyelesaian Tertunda:</strong> {aiData.transactionAnalysis?.pendingRisk}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* 4. Analisis Shift & Rekomendasi Prioritas */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h5 className="font-bold text-[#001E36] flex items-center gap-1.5">
-                <Lightbulb className="w-4 h-4 text-amber-500 shrink-0" />
-                <span>Rekomendasi Tindakan Terarah untuk Owner</span>
-              </h5>
-              <button
-                type="button"
-                onClick={() => onNavigate('cashiers')}
-                className="text-[11px] font-bold text-[#00529C] hover:underline cursor-pointer"
-              >
-                Buka di Manajemen Kasir →
-              </button>
-            </div>
-
-            <div className="space-y-2 text-xs">
-              {aiData.suggestedActions.map((action, idx) => (
-                <div key={action.id} className="p-2.5 rounded-xl bg-purple-50/50 border border-purple-100 flex items-start gap-2.5">
-                  <span className="w-5 h-5 rounded-full bg-[#EDE9FE] text-[#7C3AED] font-extrabold text-[10px] flex items-center justify-center shrink-0 aspect-square mt-0.5">
-                    {idx + 1}
-                  </span>
-                  <span className="text-slate-700 leading-relaxed">{action.text}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Catatan Frontend Disclaimer */}
-          <div className="p-3 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-[11px] text-slate-400 text-center">
-            Analisis ini dihitung berdasarkan kompilasi data mutasi transaksi, rekonsiliasi kas, dan indikator operasional frontend yang tersedia pada Dashboard Owner.
-          </div>
-
-        </div>
-
-        {/* Footer */}
-        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-3 shrink-0">
-          <span className="text-[11px] text-slate-400">
-            Terakhir dihitung {aiData.lastUpdated}
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-[#001E36] text-white font-bold text-xs shadow-2xs hover:bg-[#002b4d] transition-colors cursor-pointer"
           >
             Tutup
           </button>

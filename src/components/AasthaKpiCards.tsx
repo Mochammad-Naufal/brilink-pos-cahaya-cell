@@ -1,7 +1,7 @@
 import React from 'react';
 import { Banknote, CreditCard, TrendingUp, Wallet, ArrowUpRight } from 'lucide-react';
 import { FinancialKPIs } from '../types/dashboard';
-import { formatIDR, formatNumber } from '../data/mockData';
+import { formatIDR, formatNumber } from '../utils/format';
 
 interface AasthaKpiCardsProps {
   kpis: FinancialKPIs;
@@ -39,7 +39,7 @@ export const AasthaKpiCards: React.FC<AasthaKpiCardsProps> = ({
           <div className="text-lg md:text-xl font-extrabold text-[#00529C] tabular-nums tracking-tight">
             {formatIDR(kpis.cashBalance)}
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Kas fisik 4 gerai</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">Total kas laci kasir</div>
         </div>
       </div>
 
@@ -52,13 +52,12 @@ export const AasthaKpiCards: React.FC<AasthaKpiCardsProps> = ({
             </div>
             <span className="text-xs font-bold text-[#001E36]">Digital Balance</span>
           </div>
-          <span className="text-[10px] text-emerald-600 font-medium">+12.4%</span>
         </div>
         <div className="mt-2.5">
           <div className="text-lg md:text-xl font-extrabold text-[#001E36] tabular-nums tracking-tight">
             {formatIDR(kpis.digitalBalance)}
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Saldo 2 rekening BRI</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">Saldo rekening operasional</div>
         </div>
       </div>
 

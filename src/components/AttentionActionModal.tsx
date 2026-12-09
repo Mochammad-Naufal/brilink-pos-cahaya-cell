@@ -17,7 +17,7 @@ import {
   Banknote
 } from 'lucide-react';
 import { AttentionItem } from '../types/dashboard';
-import { formatIDR } from '../data/mockData';
+import { formatIDR } from '../utils/format';
 
 interface AttentionActionModalProps {
   item: AttentionItem | null;

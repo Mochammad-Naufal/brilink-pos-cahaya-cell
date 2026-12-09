@@ -5,6 +5,7 @@ import {
   Check, 
   Info
 } from 'lucide-react';
+import { addDays, todayIso } from '../utils/dates';
 
 interface CustomDateRangeModalProps {
   isOpen: boolean;
@@ -17,13 +18,14 @@ interface CustomDateRangeModalProps {
 export const CustomDateRangeModal: React.FC<CustomDateRangeModalProps> = ({
   isOpen,
   onClose,
-  initialStartDate = '2026-10-01',
-  initialEndDate = '2026-10-11',
+  initialStartDate = addDays(todayIso(), -6),
+  initialEndDate = todayIso(),
   onApply,
 }) => {
   const [startDate, setStartDate] = useState<string>(initialStartDate);
   const [endDate, setEndDate] = useState<string>(initialEndDate);
   const [activePreset, setActivePreset] = useState<string>('month');
+  const [viewMonth, setViewMonth] = useState<string>(initialEndDate.slice(0, 7)); // YYYY-MM
 
   // Interactive Calendar Selection States
   const [rangeAnchor, setRangeAnchor] = useState<string | null>(null);
@@ -34,6 +36,7 @@ export const CustomDateRangeModal: React.FC<CustomDateRangeModalProps> = ({
     if (isOpen) {
       setStartDate(initialStartDate);
       setEndDate(initialEndDate);
+      setViewMonth(initialEndDate.slice(0, 7));
       setRangeAnchor(null);
       setHoveredDate(null);
     }
@@ -47,33 +50,21 @@ export const CustomDateRangeModal: React.FC<CustomDateRangeModalProps> = ({
     setRangeAnchor(null);
     setHoveredDate(null);
 
-    switch (presetKey) {
-      case 'today':
-        setStartDate('2026-10-11');
-        setEndDate('2026-10-11');
-        break;
-      case '3d':
-        setStartDate('2026-10-09');
-        setEndDate('2026-10-11');
-        break;
-      case '7d':
-        setStartDate('2026-10-04');
-        setEndDate('2026-10-11');
-        break;
-      case '14d':
-        setStartDate('2026-09-28');
-        setEndDate('2026-10-11');
-        break;
-      case 'month':
-        setStartDate('2026-10-01');
-        setEndDate('2026-10-11');
-        break;
-      case 'prev_month':
-        setStartDate('2026-09-01');
-        setEndDate('2026-09-30');
-        break;
-      default:
-        break;
+    const t = todayIso();
+    const firstOfMonth = `${t.slice(0, 8)}01`;
+    const prevMonthEnd = addDays(firstOfMonth, -1);
+    const presets: Record<string, [string, string]> = {
+      today: [t, t],
+      '3d': [addDays(t, -2), t],
+      '7d': [addDays(t, -6), t],
+      '14d': [addDays(t, -13), t],
+      month: [firstOfMonth, t],
+      prev_month: [`${prevMonthEnd.slice(0, 8)}01`, prevMonthEnd],
+    };
+    const range = presets[presetKey];
+    if (range) {
+      setStartDate(range[0]);
+      setEndDate(range[1]);
     }
   };
 
@@ -149,8 +140,28 @@ export const CustomDateRangeModal: React.FC<CustomDateRangeModalProps> = ({
 
   const daysCount = calculateDays();
 
-  // Mini Calendar Generation for October 2026
-  const daysInOctober = Array.from({ length: 31 }, (_, i) => i + 1);
+  // Kalender bulan yang sedang dilihat
+  const MONTH_NAMES = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+  const [viewY, viewM] = viewMonth.split('-').map(Number);
+  const daysInViewMonth = new Date(Date.UTC(viewY, viewM, 0)).getUTCDate();
+  const leadingBlanks = new Date(Date.UTC(viewY, viewM - 1, 1)).getUTCDay(); // 0 = Minggu
+  const monthDays = Array.from({ length: daysInViewMonth }, (_, i) => i + 1);
+  const shiftMonth = (delta: number) => {
+    const d = new Date(Date.UTC(viewY, viewM - 1 + delta, 1));
+    setViewMonth(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+  };
+  const today = todayIso();
+  const firstOfMonth = `${today.slice(0, 8)}01`;
+  const prevMonthEnd = addDays(firstOfMonth, -1);
+  const short = (iso: string) => { const [, m, d] = iso.split('-').map(Number); return `${String(d).padStart(2, '0')} ${MONTH_NAMES[m - 1].slice(0, 3)}`; };
+  const presetSub: Record<string, string> = {
+    today: short(today),
+    '3d': `${short(addDays(today, -2))} - ${short(today)}`,
+    '7d': `${short(addDays(today, -6))} - ${short(today)}`,
+    '14d': `${short(addDays(today, -13))} - ${short(today)}`,
+    month: `${short(firstOfMonth)} - ${short(today)}`,
+    prev_month: `${MONTH_NAMES[Number(prevMonthEnd.slice(5, 7)) - 1]} ${prevMonthEnd.slice(0, 4)}`,
+  };
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#001E36]/65 backdrop-blur-sm animate-in fade-in duration-200">
@@ -195,12 +206,12 @@ export const CustomDateRangeModal: React.FC<CustomDateRangeModalProps> = ({
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {[
-                { id: 'today', label: 'Hari Ini', sub: '11 Okt' },
-                { id: '3d', label: '3 Hari Terakhir', sub: '09 - 11 Okt' },
-                { id: '7d', label: '7 Hari Terakhir', sub: '04 - 11 Okt' },
-                { id: '14d', label: '14 Hari Terakhir', sub: '28 Sep - 11 Okt' },
-                { id: 'month', label: 'Bulan Ini', sub: '01 - 11 Okt' },
-                { id: 'prev_month', label: 'Bulan Lalu', sub: 'Sep 2026' },
+                { id: 'today', label: 'Hari Ini', sub: presetSub.today },
+                { id: '3d', label: '3 Hari Terakhir', sub: presetSub['3d'] },
+                { id: '7d', label: '7 Hari Terakhir', sub: presetSub['7d'] },
+                { id: '14d', label: '14 Hari Terakhir', sub: presetSub['14d'] },
+                { id: 'month', label: 'Bulan Ini', sub: presetSub.month },
+                { id: 'prev_month', label: 'Bulan Lalu', sub: presetSub.prev_month },
               ].map((preset) => {
                 const isActive = activePreset === preset.id;
                 return (
@@ -254,12 +265,14 @@ export const CustomDateRangeModal: React.FC<CustomDateRangeModalProps> = ({
             </div>
           </div>
 
-          {/* 3. Kalender Pemilihan Rentang Tanggal (Oktober 2026) */}
+          {/* 3. Kalender Pemilihan Rentang Tanggal */}
           <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80">
             <div className="flex items-center justify-between text-xs font-bold text-[#001E36] mb-3">
               <span className="flex items-center gap-1.5">
+                <button type="button" aria-label="Bulan sebelumnya" onClick={() => shiftMonth(-1)} className="px-1.5 rounded hover:bg-slate-200 cursor-pointer">‹</button>
                 <CalendarIcon className="w-3.5 h-3.5 text-[#00529C]" />
-                Kalender — Oktober 2026
+                Kalender — {MONTH_NAMES[viewM - 1]} {viewY}
+                <button type="button" aria-label="Bulan berikutnya" onClick={() => shiftMonth(1)} className="px-1.5 rounded hover:bg-slate-200 cursor-pointer">›</button>
               </span>
               <span className="text-[11px] font-semibold text-slate-500">
                 {rangeAnchor ? (
@@ -282,13 +295,9 @@ export const CustomDateRangeModal: React.FC<CustomDateRangeModalProps> = ({
                   {d}
                 </div>
               ))}
-              {/* Empty padding before Thursday 1 Oct 2026 */}
-              <div />
-              <div />
-              <div />
-              <div />
-              {daysInOctober.map((dayNum) => {
-                const dayDateStr = `2026-10-${String(dayNum).padStart(2, '0')}`;
+              {Array.from({ length: leadingBlanks }, (_, i) => <div key={`pad-${i}`} />)}
+              {monthDays.map((dayNum) => {
+                const dayDateStr = `${viewMonth}-${String(dayNum).padStart(2, '0')}`;
                 const isStart = dayDateStr === effectiveStart;
                 const isEnd = dayDateStr === effectiveEnd;
                 const isSelected = dayDateStr >= effectiveStart && dayDateStr <= effectiveEnd;

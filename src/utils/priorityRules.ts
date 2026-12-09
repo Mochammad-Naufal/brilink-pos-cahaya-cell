@@ -1,5 +1,5 @@
 import { OwnerActionItem, OwnerActionType } from '../types/dashboard';
-import { formatIDR } from '../data/mockData';
+import { formatIDR } from './format';
 
 // =====================================================================
 // KONFIGURASI PARAMETER OPERASIONAL PRIORITAS
@@ -200,32 +200,6 @@ export function evaluateActionPriority(
         },
         slaInfo: {
           slaTargetMinutes: settings.slaThresholdMinutes.medium,
-          isOverdue: false
-        }
-      };
-    }
-
-    // -----------------------------------------------------------------
-    // 5. PERMINTAAN PENGHAPUSAN / PEMBATALAN TRANSAKSI (VOID)
-    // Kondisi: Transaksi ganda / kegagalan switching yang berisiko debit ganda
-    // Urgensi: SEDANG (Perlu verifikasi mutasi rekening pihak ketiga)
-    // -----------------------------------------------------------------
-    case 'tx_deletion': {
-      const amount = item.amount ?? 0;
-      const isLargeVoid = amount >= settings.largeAmountThreshold;
-
-      return {
-        severity: isLargeVoid ? 'high' : 'medium',
-        priorityWeight: isLargeVoid ? 3 : 2,
-        label: isLargeVoid ? 'Tinggi' : 'Sedang',
-        conditionSummary: 'Terdapat transaksi ganda atau kegagalan yang memerlukan pemeriksaan pembatalan',
-        urgencyReason: `Permintaan pembatalan tiket transaksi ${item.serviceName || ''} sebesar ${formatIDR(amount)} akibat kegagalan host. Memerlukan konfirmasi pembatalan agar saldo buku agen tidak terdebit ganda.`,
-        factors: {
-          varianceAmount: amount,
-          category: item.serviceName
-        },
-        slaInfo: {
-          slaTargetMinutes: isLargeVoid ? settings.slaThresholdMinutes.high : settings.slaThresholdMinutes.medium,
           isOverdue: false
         }
       };

@@ -130,6 +130,10 @@ export interface ShiftAuditRecord {
   status: 'closed' | 'open' | 'overdue';
   reconciliationStatus: 'balanced' | 'shortage' | 'overage' | 'pending';
   notes?: string;
+  /** Ada selisih pada laci atau rekening mana pun di shift ini. */
+  hasVariance?: boolean;
+  /** Status tinjauan Owner: NOT_REVIEWED | REVIEWED | RESOLVED. */
+  ownerReviewStatus?: 'NOT_REVIEWED' | 'REVIEWED' | 'RESOLVED';
 }
 
 export interface AccountMutationRecord {
@@ -154,7 +158,6 @@ export type OwnerActionType =
   | 'modal_request' 
   | 'expense_request' 
   | 'tx_correction' 
-  | 'tx_deletion' 
   | 'cash_variance';
 
 export type OwnerActionStatus = 'pending' | 'approved' | 'rejected' | 'investigated';

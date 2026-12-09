@@ -18,7 +18,7 @@ import {
   Layers 
 } from 'lucide-react';
 import { AttentionItem, OperationalAccount } from '../types/dashboard';
-import { formatIDR } from '../data/mockData';
+import { formatIDR } from '../utils/format';
 import { AllAccountsModal } from './AllAccountsModal';
 
 const cashflowData = {
@@ -388,13 +388,11 @@ export const AasthaAttentionWidget: React.FC<AasthaAttentionWidgetProps> = ({
 // ------------------------------------------------------------------------------------
 export interface AasthaOperationalWidgetsProps {
   accounts: OperationalAccount[];
-  onQuickAction: (type: 'withdraw' | 'transfer', accountId?: string) => void;
   isLoading?: boolean;
 }
 
 export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> = ({
   accounts,
-  onQuickAction,
   isLoading = false,
 }) => {
   const [activeAccountIndex, setActiveAccountIndex] = useState(0);
@@ -756,13 +754,6 @@ export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> =
         isOpen={isAllAccountsModalOpen}
         accounts={accounts}
         onClose={() => setIsAllAccountsModalOpen(false)}
-        onQuickAction={(type, accId) => {
-          if (accId) {
-            const idx = accounts.findIndex((a) => a.id === accId);
-            if (idx !== -1) setActiveAccountIndex(idx);
-          }
-          onQuickAction(type);
-        }}
       />
     </div>
   );

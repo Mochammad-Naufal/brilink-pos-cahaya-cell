@@ -1,25 +1,10 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { 
-  initialOutlets, 
-  initialAccounts, 
-  initialAttentionItems, 
-  initialActionItems,
-  initialMonitoringItems,
-  performanceData7Days, 
-  performanceData30Days, 
-  initialTransactions,
-  formatIDR
-} from './data/mockData';
-import { 
-  Period, 
-  Transaction, 
-  AttentionItem, 
-  Outlet, 
-  OperationalAccount,
-  OwnerActionItem,
-  OwnerMonitoringItem,
-  OwnerActionStatus
-} from './types/dashboard';
+import { formatIDR } from './utils/format';
+import { addDays, longDate, rangeLabel, todayIso } from './utils/dates';
+import { ownerApi } from './owner/ownerApi';
+import { useOwnerData } from './owner/useOwnerData';
+
+import { Transaction, AttentionItem, OwnerActionStatus } from './types/dashboard';
 
 // Lucide Icons
 import { 
@@ -53,10 +38,18 @@ import { AdaptiveNavigationRail } from './components/AdaptiveNavigationRail';
 // Modals
 import { TransactionDetailModal } from './components/TransactionDetailModal';
 import { AttentionActionModal } from './components/AttentionActionModal';
-import { QuickActionModal } from './components/QuickActionModal';
 import { CustomDateRangeModal } from './components/CustomDateRangeModal';
 import { useAuth } from './auth/AuthContext.tsx';
 import { SettingsView } from './settings/SettingsView.tsx';
+
+/** Halaman di luar cakupan MVP yang masih memakai angka contoh. */
+function SampleDataNotice() {
+  return (
+    <div role="note" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+      Halaman ini masih memakai <b>data contoh</b> dan belum terhubung ke data sungguhan. Untuk kasir dan layanan nyata, gunakan menu Pengaturan.
+    </div>
+  );
+}
 
 export default function App() {
   const { user, signOut } = useAuth();
@@ -67,27 +60,31 @@ export default function App() {
   const [activeNav, setActiveNav] = useState<string>('dashboard');
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
-  // Filters
-  const [selectedOutletId, setSelectedOutletId] = useState<string>('all');
+  // Filters (satu gerai: filter outlet tidak dipakai)
+  const selectedOutletId = 'all';
   const [selectedPeriod, setSelectedPeriod] = useState<string>('7d');
-  const [customStartDate, setCustomStartDate] = useState<string>('2026-10-01');
-  const [customEndDate, setCustomEndDate] = useState<string>('2026-10-11');
+  const [customStartDate, setCustomStartDate] = useState<string>(() => addDays(todayIso(), -6));
+  const [customEndDate, setCustomEndDate] = useState<string>(() => todayIso());
   const [isCustomDateModalOpen, setIsCustomDateModalOpen] = useState<boolean>(false);
 
-  // Core Data
-  const [outlets, setOutlets] = useState<Outlet[]>(initialOutlets);
-  const [accounts, setAccounts] = useState<OperationalAccount[]>(initialAccounts);
-  const [attentionItems, setAttentionItems] = useState<AttentionItem[]>(initialAttentionItems);
-  const [transactions, setTransactions] = useState<Transaction[]>(initialTransactions);
-
-  // Pusat Perhatian Owner States (One Source of Truth)
-  const [actionItems, setActionItems] = useState<OwnerActionItem[]>(initialActionItems);
-  const [monitoringItems, setMonitoringItems] = useState<OwnerMonitoringItem[]>(initialMonitoringItems);
+  // Data nyata dari server (diperbarui otomatis tiap menit)
+  const { data, loading, error: dataError, reload } = useOwnerData({ period: selectedPeriod, from: customStartDate, to: customEndDate, outletId: selectedOutletId });
+  const outlets = data.overview?.outlets ?? [];
+  const accounts = data.overview?.accounts ?? [];
+  const transactions = data.transactions;
+  const attentionItems = data.attention.attentionItems;
+  const actionItems = data.attention.actionItems;
+  // Pemantauan bersifat informasi: "selesai" hanya menyembunyikan di layar ini sampai data dimuat ulang.
+  const [dismissedMonitoring, setDismissedMonitoring] = useState<Set<string>>(new Set());
+  const monitoringItems = useMemo(
+    () => data.attention.monitoringItems.map((i) => (dismissedMonitoring.has(i.id) ? { ...i, resolved: true } : i)),
+    [data.attention.monitoringItems, dismissedMonitoring],
+  );
+  const [notice, setNotice] = useState<string | null>(null);
 
   // Active Modals
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [selectedAttentionItem, setSelectedAttentionItem] = useState<AttentionItem | null>(null);
-  const [quickActionType, setQuickActionType] = useState<'withdraw' | 'transfer' | null>(null);
   const [showNotifications, setShowNotifications] = useState(false);
   const desktopNotificationRef = useRef<HTMLDivElement>(null);
   const mobileNotificationRef = useRef<HTMLDivElement>(null);
@@ -126,161 +123,61 @@ export default function App() {
     }
   }, [customStartDate, customEndDate]);
 
-  // Searchable Dropdown Options: Period
-  const periodOptions: DropdownOption[] = useMemo(() => [
-    { id: 'today', label: 'Hari Ini', sublabel: '11 Oktober 2026', icon: <Calendar className="w-3.5 h-3.5 text-[#FF6600]" /> },
-    { id: '7d', label: '7 Hari Terakhir', sublabel: '04 Okt - 11 Okt 2026', icon: <Calendar className="w-3.5 h-3.5 text-[#00529C]" /> },
-    { id: '30d', label: '30 Hari Terakhir', sublabel: '11 Sep - 11 Okt 2026', icon: <Calendar className="w-3.5 h-3.5 text-slate-600" /> },
-    { 
-      id: 'custom', 
-      label: 'Rentang Kustom (Custom Range)', 
-      sublabel: selectedPeriod === 'custom' ? formattedCustomDateLabel : 'Pilih rentang tanggal bebas', 
-      badge: selectedPeriod === 'custom' ? 'Kustom' : undefined,
-      icon: <Calendar className="w-3.5 h-3.5 text-slate-600" /> 
-    },
-  ], [selectedPeriod, formattedCustomDateLabel]);
+  // Searchable Dropdown Options: Period (tanggal mengikuti hari ini)
+  const periodOptions: DropdownOption[] = useMemo(() => {
+    const t = todayIso();
+    return [
+      { id: 'today', label: 'Hari Ini', sublabel: longDate(t), icon: <Calendar className="w-3.5 h-3.5 text-[#FF6600]" /> },
+      { id: '7d', label: '7 Hari Terakhir', sublabel: rangeLabel(addDays(t, -6), t), icon: <Calendar className="w-3.5 h-3.5 text-[#00529C]" /> },
+      { id: '30d', label: '30 Hari Terakhir', sublabel: rangeLabel(addDays(t, -29), t), icon: <Calendar className="w-3.5 h-3.5 text-slate-600" /> },
+      {
+        id: 'custom',
+        label: 'Rentang Kustom (Custom Range)',
+        sublabel: selectedPeriod === 'custom' ? formattedCustomDateLabel : 'Pilih rentang tanggal bebas',
+        badge: selectedPeriod === 'custom' ? 'Kustom' : undefined,
+        icon: <Calendar className="w-3.5 h-3.5 text-slate-600" />,
+      },
+    ];
+  }, [selectedPeriod, formattedCustomDateLabel]);
 
 
-  // Filtered Transactions
-  const filteredTransactions = useMemo(() => {
-    return selectedOutletId === 'all'
-      ? transactions
-      : transactions.filter((t) => t.outletId === selectedOutletId);
-  }, [selectedOutletId, transactions]);
+  const filteredTransactions = transactions;
+  const kpis = data.overview?.kpis ?? {
+    cashBalance: 0, digitalBalance: 0, totalTransactions: 0, totalVolume: 0, estimatedProfit: 0, cashLimit: 50000000, growthTx: 0, growthProfit: 0,
+  };
+  const filteredAttention = attentionItems;
 
-  // Financial KPIs
-  const kpis = useMemo(() => {
-    if (selectedOutletId === 'all') {
-      const cash = outlets.reduce((acc, o) => acc + o.cashBalance, 0);
-      const digital = accounts.reduce((acc, a) => acc + a.balance, 0);
-      const txCount = outlets.reduce((acc, o) => acc + o.todayTxCount, 0);
-      const volume = outlets.reduce((acc, o) => acc + o.todayVolume, 0);
-      const profit = outlets.reduce((acc, o) => acc + o.todayProfit, 0);
-      let mult = 1;
-      if (selectedPeriod === 'today') mult = 1;
-      else if (selectedPeriod === '7d') mult = 3.4;
-      else if (selectedPeriod === '30d') mult = 9.8;
-      else if (selectedPeriod === 'custom') {
-        const s = new Date(customStartDate).getTime();
-        const e = new Date(customEndDate).getTime();
-        const diff = Math.max(1, Math.round(Math.abs(e - s) / (1000 * 60 * 60 * 24)) + 1);
-        mult = Number(Math.max(1, (diff * 0.48)).toFixed(2));
-      }
+  const failMessage = (e: unknown) => (e instanceof Error ? e.message : 'Terjadi kesalahan. Coba lagi.');
 
-      return {
-        cashBalance: cash,
-        digitalBalance: digital,
-        totalTransactions: Math.round(txCount * mult),
-        totalVolume: Math.round(volume * mult),
-        estimatedProfit: Math.round(profit * mult),
-        cashLimit: 50000000,
-        growthTx: 12.4,
-        growthProfit: 8.6,
-      };
+  /** Owner menandai selisih shift (ditinjau / selesai). Hanya penanda; pembukuan tidak berubah. */
+  const handleReviewShift = async (shiftId: string, status: 'REVIEWED' | 'RESOLVED', note?: string) => {
+    try {
+      await ownerApi.reviewShift(shiftId, status, note);
+      setNotice(null);
+      await reload();
+    } catch (e) {
+      setNotice(failMessage(e));
     }
-
-    const current = outlets.find((o) => o.id === selectedOutletId);
-    if (!current) {
-      return {
-        cashBalance: 0,
-        digitalBalance: 0,
-        totalTransactions: 0,
-        totalVolume: 0,
-        estimatedProfit: 0,
-        cashLimit: 50000000,
-        growthTx: 0,
-        growthProfit: 0,
-      };
-    }
-
-    const digital = accounts.reduce((acc, a) => acc + a.balance, 0);
-    let mult = 1;
-    if (selectedPeriod === 'today') mult = 1;
-    else if (selectedPeriod === '7d') mult = 3.2;
-    else if (selectedPeriod === '30d') mult = 9.5;
-    else if (selectedPeriod === 'custom') {
-      const s = new Date(customStartDate).getTime();
-      const e = new Date(customEndDate).getTime();
-      const diff = Math.max(1, Math.round(Math.abs(e - s) / (1000 * 60 * 60 * 24)) + 1);
-      mult = Number(Math.max(1, (diff * 0.45)).toFixed(2));
-    }
-
-    return {
-      cashBalance: current.cashBalance,
-      digitalBalance: digital,
-      totalTransactions: Math.round(current.todayTxCount * mult),
-      totalVolume: Math.round(current.todayVolume * mult),
-      estimatedProfit: Math.round(current.todayProfit * mult),
-      cashLimit: 20000000,
-      growthTx: 9.8,
-      growthProfit: 7.2,
-    };
-  }, [selectedOutletId, selectedPeriod, customStartDate, customEndDate, outlets, accounts]);
-
-  // Filtered Attention Items
-  const filteredAttention = useMemo(() => {
-    if (selectedOutletId === 'all') return attentionItems;
-    return attentionItems.filter((i) => i.outletId === selectedOutletId);
-  }, [selectedOutletId, attentionItems]);
-
-  // Action handlers
-  const handleResolveAttention = (itemId: string, note: string) => {
-    setAttentionItems((prev) =>
-      prev.map((it) => (it.id === itemId ? { ...it, resolved: true } : it))
-    );
   };
 
-  // Pusat Perhatian Owner Action Handlers
+  const handleResolveAttention = (itemId: string, note: string) => {
+    if (itemId.startsWith('att-var-')) void handleReviewShift(itemId.slice('att-var-'.length), 'RESOLVED', note || undefined);
+  };
+
   const handleOwnerActionUpdate = (id: string, status: OwnerActionStatus, note?: string) => {
-    setActionItems((prev) =>
-      prev.map((item) => {
-        if (item.id === id) {
-          return {
-            ...item,
-            status,
-            reason: note ? `${item.reason || ''} [Catatan Owner: ${note}]` : item.reason
-          };
-        }
-        return item;
-      })
-    );
+    if (!id.startsWith('var-')) return;
+    void handleReviewShift(id.slice('var-'.length), status === 'approved' ? 'RESOLVED' : 'REVIEWED', note || undefined);
   };
 
   const [navigationContext, setNavigationContext] = useState<Record<string, string | number | boolean> | null>(null);
 
   const handleOwnerMonitoringUpdate = (id: string) => {
-    setMonitoringItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, resolved: true } : item))
-    );
+    setDismissedMonitoring((prev) => new Set(prev).add(id));
   };
 
   const handleOwnerNavigate = (page: string, payload?: Record<string, string | number | boolean>) => {
     setNavigationContext(payload || null);
     setActiveNav(page);
-  };
-
-  const handleQuickActionSubmit = (
-    type: 'withdraw' | 'transfer',
-    amount: number,
-    sourceAccId: string,
-    targetId: string
-  ) => {
-    if (type === 'withdraw') {
-      setAccounts((prev) =>
-        prev.map((a) => (a.id === sourceAccId ? { ...a, balance: a.balance - amount } : a))
-      );
-      setOutlets((prev) =>
-        prev.map((o) => (o.id === targetId ? { ...o, cashBalance: o.cashBalance + amount } : o))
-      );
-    } else {
-      setAccounts((prev) =>
-        prev.map((a) => {
-          if (a.id === sourceAccId) return { ...a, balance: a.balance - amount };
-          if (a.id === targetId) return { ...a, balance: a.balance + amount };
-          return a;
-        })
-      );
-    }
   };
 
   const renderNotificationPopover = () => {
@@ -431,16 +328,6 @@ export default function App() {
               <span className="text-slate-500 font-medium">
                 Menampilkan {unresolved.length} kendala aktif
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAttentionItems((prev) => prev.map((a) => ({ ...a, resolved: true })));
-                  setShowNotifications(false);
-                }}
-                className="text-[#FF6600] hover:text-[#E55C00] font-bold cursor-pointer transition-colors"
-              >
-                Tandai Semua Selesai
-              </button>
             </div>
           )}
         </div>
@@ -592,6 +479,17 @@ export default function App() {
 
           {/* Main Dashboard Canvas */}
           <main className="flex-1 min-w-0 max-w-full space-y-5 sm:space-y-6">
+            {dataError && (
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                Data belum bisa dimuat: {dataError}
+              </div>
+            )}
+            {notice && (
+              <div role="alert" className="flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                <span>{notice}</span>
+                <button type="button" className="font-bold" onClick={() => setNotice(null)}>Tutup</button>
+              </div>
+            )}
             {activeNav === 'settings' ? (
               <SettingsView />
             ) : activeNav === 'reports' ? (
@@ -601,14 +499,21 @@ export default function App() {
                 outlets={outlets}
                 accounts={accounts}
                 navigationContext={navigationContext}
+                shifts={data.shifts}
+                mutations={data.mutations}
+                isLoading={loading}
+                onReviewShift={handleReviewShift}
               />
             ) : activeNav === 'analytics' ? (
-              <BusinessPerformanceView
-                selectedOutletId={selectedOutletId}
-                selectedPeriod={selectedPeriod}
-                onPeriodChange={(p) => setSelectedPeriod(p)}
-                outlets={outlets}
-              />
+              <>
+                <SampleDataNotice />
+                <BusinessPerformanceView
+                  selectedOutletId={selectedOutletId}
+                  selectedPeriod={selectedPeriod}
+                  onPeriodChange={(p) => setSelectedPeriod(p)}
+                  outlets={outlets}
+                />
+              </>
             ) : activeNav === 'transactions' ? (
               <TransactionsView
                 transactions={transactions}
@@ -617,13 +522,19 @@ export default function App() {
                 selectedOutletId={selectedOutletId}
                 selectedPeriod={selectedPeriod}
                 navigationContext={navigationContext}
+                isLoading={loading}
               />
             ) : activeNav === 'cashiers' ? (
-              <CashierManagementView
-                selectedOutletId={selectedOutletId}
-                outlets={outlets}
-                navigationContext={navigationContext}
-              />
+              <>
+                <SampleDataNotice />
+                <CashierManagementView
+                  selectedOutletId={selectedOutletId}
+                  outlets={outlets}
+                  navigationContext={navigationContext}
+                />
+              </>
+            ) : !data.overview ? (
+              <p className="text-sm text-slate-500">{loading ? 'Memuat data…' : 'Data belum tersedia.'}</p>
             ) : (
               <>
                 {/* 1. PUSAT PERHATIAN OWNER (Tepat setelah Header & Global Filter, Sebelum 4 Kartu KPI) */}
@@ -642,8 +553,8 @@ export default function App() {
                 {/* 3. Row 1: Business Performance Line Chart (Full Width) */}
                 <div className="w-full flex flex-col h-[480px]">
                   <BusinessPerformanceLineChart
-                    data7Days={performanceData7Days}
-                    data30Days={performanceData30Days}
+                    data7Days={data.overview?.performance7 ?? []}
+                    data30Days={data.overview?.performance30 ?? []}
                   />
                 </div>
 
@@ -656,6 +567,11 @@ export default function App() {
                       <LiquidityDonutChart
                         cashBalance={kpis.cashBalance}
                         digitalBalance={kpis.digitalBalance}
+                        accounts={(data.overview?.accounts ?? []).map((a) => ({
+                          id: a.id,
+                          label: `${a.bankName} ${a.accountType}`.trim(),
+                          amount: a.balance,
+                        }))}
                       />
                     </div>
 
@@ -673,7 +589,6 @@ export default function App() {
                   <div className="lg:col-span-4 flex flex-col">
                     <AasthaOperationalWidgets
                       accounts={accounts}
-                      onQuickAction={(type) => setQuickActionType(type)}
                     />
                   </div>
                 </div>
@@ -693,14 +608,6 @@ export default function App() {
         item={selectedAttentionItem}
         onClose={() => setSelectedAttentionItem(null)}
         onResolve={handleResolveAttention}
-      />
-
-      <QuickActionModal
-        actionType={quickActionType}
-        accounts={accounts}
-        outlets={outlets}
-        onClose={() => setQuickActionType(null)}
-        onSubmit={handleQuickActionSubmit}
       />
 
       {/* Custom Date Range Picker Modal */}

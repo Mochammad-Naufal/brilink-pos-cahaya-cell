@@ -25,7 +25,7 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { Outlet } from '../../types/dashboard';
-import { formatIDR, formatNumber } from '../../data/mockData';
+import { formatIDR, formatNumber } from '../../utils/format';
 
 export interface BusinessPerformanceViewProps {
   selectedOutletId: string;

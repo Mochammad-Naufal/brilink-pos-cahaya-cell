@@ -1,0 +1,37 @@
+import { apiJson } from '../auth/api.ts';
+import type {
+  AccountMutationRecord, AttentionItem, DailyPerformancePoint, FinancialKPIs, OperationalAccount,
+  Outlet, OwnerActionItem, OwnerMonitoringItem, ShiftAuditRecord, Transaction,
+} from '../types/dashboard.ts';
+
+export interface RangeParams { period: string; from?: string; to?: string; outletId?: string }
+export interface Overview {
+  range: { from: string; to: string };
+  outlets: Outlet[];
+  kpis: FinancialKPIs;
+  performance7: DailyPerformancePoint[];
+  performance30: DailyPerformancePoint[];
+  accounts: OperationalAccount[];
+}
+export interface Attention {
+  attentionItems: AttentionItem[];
+  actionItems: OwnerActionItem[];
+  monitoringItems: OwnerMonitoringItem[];
+}
+
+const qs = (p: RangeParams) => {
+  const u = new URLSearchParams({ period: p.period });
+  if (p.period === 'custom' && p.from && p.to) { u.set('from', p.from); u.set('to', p.to); }
+  if (p.outletId && p.outletId !== 'all') u.set('outletId', p.outletId);
+  return u.toString();
+};
+
+export const ownerApi = {
+  overview: (p: RangeParams) => apiJson<Overview>(`/owner/overview?${qs(p)}`),
+  transactions: (p: RangeParams) => apiJson<Transaction[]>(`/owner/transactions?${qs(p)}`),
+  shifts: (p: RangeParams) => apiJson<ShiftAuditRecord[]>(`/owner/shifts?${qs(p)}`),
+  mutations: (p: RangeParams) => apiJson<AccountMutationRecord[]>(`/owner/mutations?${qs(p)}`),
+  attention: (p: RangeParams) => apiJson<Attention>(`/owner/attention?${qs(p)}`),
+  reviewShift: (shiftId: string, status: 'REVIEWED' | 'RESOLVED', note?: string) =>
+    apiJson<{ id: string; ownerReviewStatus: string }>(`/owner/shifts/${shiftId}/review`, { method: 'PATCH', body: { status, ...(note ? { note } : {}) } }),
+};

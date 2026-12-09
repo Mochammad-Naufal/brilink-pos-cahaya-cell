@@ -16,20 +16,18 @@ import {
   Wallet
 } from 'lucide-react';
 import { OperationalAccount } from '../types/dashboard';
-import { formatIDR } from '../data/mockData';
+import { formatIDR } from '../utils/format';
 
 interface AllAccountsModalProps {
   isOpen: boolean;
   accounts: OperationalAccount[];
   onClose: () => void;
-  onQuickAction: (type: 'withdraw' | 'transfer', accountId?: string) => void;
 }
 
 export const AllAccountsModal: React.FC<AllAccountsModalProps> = ({
   isOpen,
   accounts,
   onClose,
-  onQuickAction,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | 'primary' | 'reserve' | 'settlement'>('all');
@@ -292,29 +290,6 @@ export const AllAccountsModal: React.FC<AllAccountsModalProps> = ({
                         </span>
                       </div>
 
-                      {/* Row Action Buttons */}
-                      <div className="flex items-center gap-1.5 mt-1.5">
-                        <button
-                          onClick={() => {
-                            onClose();
-                            onQuickAction('withdraw', acc.id);
-                          }}
-                          className="px-2.5 py-1 text-[10px] font-bold text-[#FF6600] bg-[#FF6600]/10 hover:bg-[#FF6600] hover:text-white rounded-lg transition-all inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <ArrowDownLeft className="w-3 h-3" />
-                          <span>Tarik Tunai</span>
-                        </button>
-                        <button
-                          onClick={() => {
-                            onClose();
-                            onQuickAction('transfer', acc.id);
-                          }}
-                          className="px-2.5 py-1 text-[10px] font-bold text-[#00529C] bg-[#00529C]/10 hover:bg-[#00529C] hover:text-white rounded-lg transition-all inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <ArrowUpRight className="w-3 h-3" />
-                          <span>Transfer</span>
-                        </button>
-                      </div>
                     </div>
                   </div>
                 </div>

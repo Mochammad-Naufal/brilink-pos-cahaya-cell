@@ -10,7 +10,7 @@ import {
   Building2
 } from 'lucide-react';
 import { Transaction } from '../types/dashboard';
-import { formatIDR } from '../data/mockData';
+import { formatIDR } from '../utils/format';
 
 interface TransactionDetailModalProps {
   transaction: Transaction | null;
