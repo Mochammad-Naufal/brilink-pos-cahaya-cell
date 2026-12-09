@@ -1,0 +1,303 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { appError, assertUuid, isUniqueViolation } from '../common/app-error.js';
+import { writeAudit } from '../common/audit.js';
+import { DatabaseService, type Queryable } from '../database/database.service.js';
+import { fmtDateTimeShort } from '../owner/owner.dates.js';
+import type { Actor } from '../settings/services.service.js';
+import { EARLY_TOLERANCE_MINUTES } from './schedule.constants.js';
+import type { AdHocDto, CreateAssignmentsDto, CreateTemplateDto, ScheduleRange, UpdateTemplateDto } from './schedule.schemas.js';
+
+export type AssignmentStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'WAITING' | 'UPCOMING';
+
+interface AssignmentRow {
+  id: string; cashier_user_id: string; full_name: string; username: string; name: string; work_date: string; start_at: Date; end_at: Date;
+  source: 'SCHEDULE' | 'AD_HOC'; note: string | null; checked_in_at: Date | null; late_minutes: number | null;
+  shift_id: string | null; shift_status: 'OPEN' | 'CLOSED' | null; close_type: 'MANUAL' | 'AUTO' | null; now: Date;
+}
+
+const ASSIGNMENT_SELECT = `
+  SELECT a.id, a.cashier_user_id, u.full_name, u.username, a.name, a.work_date::text work_date, a.start_at, a.end_at, a.source, a.note,
+         at.checked_in_at, at.late_minutes, s.id shift_id, s.status shift_status, s.close_type, now() AS now
+    FROM shift_assignments a
+    JOIN users u ON u.id = a.cashier_user_id
+    LEFT JOIN attendances at ON at.assignment_id = a.id
+    LEFT JOIN shifts s ON s.assignment_id = a.id`;
+
+const statusOf = (r: AssignmentRow): AssignmentStatus => {
+  if (r.checked_in_at) return (r.late_minutes ?? 0) > 0 ? 'LATE' : 'PRESENT';
+  if (r.now.getTime() > r.end_at.getTime()) return 'ABSENT';
+  return r.now.getTime() >= r.start_at.getTime() - EARLY_TOLERANCE_MINUTES * 60_000 ? 'WAITING' : 'UPCOMING';
+};
+
+const present = (r: AssignmentRow) => ({
+  id: r.id, cashierUserId: r.cashier_user_id, cashierName: r.full_name, username: r.username, name: r.name, workDate: r.work_date,
+  startAt: r.start_at, endAt: r.end_at, source: r.source, note: r.note, status: statusOf(r),
+  checkedInAt: r.checked_in_at, lateMinutes: r.late_minutes ?? 0, shiftId: r.shift_id, shiftStatus: r.shift_status, closeType: r.close_type,
+});
+
+const isExclusionViolation = (e: unknown) => typeof e === 'object' && e !== null && (e as { code?: string }).code === '23P01';
+
+export type OpenWindow =
+  | { allowed: true; assignment: { id: string; name: string; startAt: Date; endAt: Date; lateMinutes: number } }
+  | { allowed: false; code: 'TOO_EARLY' | 'SCHEDULE_ENDED' | 'ASSIGNMENT_USED' | 'NOT_SCHEDULED'; message: string; next: { name: string; startAt: Date; endAt: Date; opensAt: Date } | null };
+
+@Injectable()
+export class ScheduleService {
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+
+  /** MVP: satu gerai. Template dan penugasan melekat pada gerai pertama yang aktif. */
+  private async outletOf(db: Queryable, businessId: string): Promise<string> {
+    const { rows } = await db.query<{ id: string }>(`SELECT id FROM outlets WHERE business_id = $1 AND is_active ORDER BY created_at LIMIT 1`, [businessId]);
+    if (!rows[0]) throw appError(409, 'NO_OUTLET', 'Gerai belum disiapkan.');
+    return rows[0].id;
+  }
+
+  // ── Template shift (Owner) ─────────────────────────────────────────────
+
+  private templateOut = (r: { id: string; name: string; start_time: string; end_time: string; is_active: boolean }) => ({
+    id: r.id, name: r.name, startTime: r.start_time, endTime: r.end_time, crossesMidnight: r.end_time <= r.start_time, isActive: r.is_active,
+  });
+  private static readonly TEMPLATE_COLS = `id, name, to_char(start_time, 'HH24:MI') start_time, to_char(end_time, 'HH24:MI') end_time, is_active`;
+
+  async listTemplates(actor: Actor) {
+    const { rows } = await this.db.query<{ id: string; name: string; start_time: string; end_time: string; is_active: boolean }>(
+      `SELECT ${ScheduleService.TEMPLATE_COLS} FROM shift_templates WHERE business_id = $1 ORDER BY is_active DESC, start_time, name`,
+      [actor.businessId],
+    );
+    return rows.map(this.templateOut);
+  }
+
+  async createTemplate(actor: Actor, dto: CreateTemplateDto) {
+    return this.db.transaction(async (tx) => {
+      const outletId = await this.outletOf(tx, actor.businessId);
+      try {
+        const { rows } = await tx.query<{ id: string; name: string; start_time: string; end_time: string; is_active: boolean }>(
+          `INSERT INTO shift_templates (business_id, outlet_id, name, start_time, end_time, updated_at) VALUES ($1, $2, $3, $4::time, $5::time, now())
+           RETURNING ${ScheduleService.TEMPLATE_COLS}`,
+          [actor.businessId, outletId, dto.name, dto.startTime, dto.endTime],
+        );
+        await writeAudit(tx, { ...actor, actorUserId: actor.userId, action: 'shift_template.create', entityType: 'shift_template', entityId: rows[0].id, newValues: dto });
+        return this.templateOut(rows[0]);
+      } catch (e) {
+        if (isUniqueViolation(e)) throw appError(409, 'DUPLICATE_NAME', 'Nama shift sudah dipakai.');
+        throw e;
+      }
+    });
+  }
+
+  /** Mengubah template tidak mengubah penugasan yang sudah dibuat (jam disalin saat penugasan dibuat). */
+  async updateTemplate(actor: Actor, id: string, dto: UpdateTemplateDto) {
+    assertUuid(id, 'Shift');
+    return this.db.transaction(async (tx) => {
+      const cur = await tx.query<{ id: string; name: string; start_time: string; end_time: string; is_active: boolean }>(
+        `SELECT ${ScheduleService.TEMPLATE_COLS} FROM shift_templates WHERE id = $1 AND business_id = $2 FOR UPDATE`, [id, actor.businessId],
+      );
+      if (!cur.rows[0]) throw appError(404, 'NOT_FOUND', 'Shift tidak ditemukan');
+      const next = {
+        name: dto.name ?? cur.rows[0].name, startTime: dto.startTime ?? cur.rows[0].start_time, endTime: dto.endTime ?? cur.rows[0].end_time,
+        isActive: dto.isActive ?? cur.rows[0].is_active,
+      };
+      if (next.startTime === next.endTime) throw appError(400, 'VALIDATION_ERROR', 'Jam selesai tidak boleh sama dengan jam mulai');
+      try {
+        const { rows } = await tx.query<{ id: string; name: string; start_time: string; end_time: string; is_active: boolean }>(
+          `UPDATE shift_templates SET name = $2, start_time = $3::time, end_time = $4::time, is_active = $5, updated_at = now() WHERE id = $1
+           RETURNING ${ScheduleService.TEMPLATE_COLS}`,
+          [id, next.name, next.startTime, next.endTime, next.isActive],
+        );
+        await writeAudit(tx, {
+          ...actor, actorUserId: actor.userId, action: 'shift_template.update', entityType: 'shift_template', entityId: id,
+          oldValues: this.templateOut(cur.rows[0]), newValues: next,
+        });
+        return this.templateOut(rows[0]);
+      } catch (e) {
+        if (isUniqueViolation(e)) throw appError(409, 'DUPLICATE_NAME', 'Nama shift sudah dipakai.');
+        throw e;
+      }
+    });
+  }
+
+  // ── Penugasan (Owner) ──────────────────────────────────────────────────
+
+  private async cashierOf(db: Queryable, actor: Actor, cashierUserId: string) {
+    const { rows } = await db.query<{ id: string; full_name: string; outlet_id: string; account_status: string }>(
+      `SELECT id, full_name, outlet_id, account_status FROM users WHERE id = $1 AND business_id = $2 AND role = 'CASHIER'`,
+      [cashierUserId, actor.businessId],
+    );
+    if (!rows[0]) throw appError(404, 'NOT_FOUND', 'Kasir tidak ditemukan');
+    if (rows[0].account_status !== 'ACTIVE') throw appError(409, 'CASHIER_INACTIVE', `${rows[0].full_name} tidak aktif, tidak bisa dijadwalkan.`);
+    return rows[0];
+  }
+
+  async schedule(actor: Actor, range: ScheduleRange) {
+    const { rows } = await this.db.query<AssignmentRow>(
+      `${ASSIGNMENT_SELECT}
+        WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.work_date BETWEEN $2::date AND $3::date AND ($4::uuid IS NULL OR a.cashier_user_id = $4)
+        ORDER BY a.start_at, u.full_name, a.id`,
+      [actor.businessId, range.from, range.to, range.cashierUserId ?? null],
+    );
+    return { assignments: rows.map(present) };
+  }
+
+  /** Penugasan satu kasir pada satu atau beberapa tanggal (semuanya berhasil atau semuanya batal). */
+  async createAssignments(actor: Actor, dto: CreateAssignmentsDto) {
+    return this.db.transaction(async (tx) => {
+      const cashier = await this.cashierOf(tx, actor, dto.cashierUserId);
+      const tpl = await tx.query<{ id: string; is_active: boolean; outlet_id: string }>(
+        `SELECT id, is_active, outlet_id FROM shift_templates WHERE id = $1 AND business_id = $2`, [dto.templateId, actor.businessId],
+      );
+      if (!tpl.rows[0]) throw appError(404, 'NOT_FOUND', 'Shift tidak ditemukan');
+      if (!tpl.rows[0].is_active) throw appError(409, 'TEMPLATE_INACTIVE', 'Shift ini sudah dinonaktifkan.');
+      const dates = [...new Set(dto.dates)];
+      try {
+        const { rows } = await tx.query<{ id: string; work_date: string; start_at: Date; past: boolean }>(
+          `INSERT INTO shift_assignments (business_id, outlet_id, cashier_user_id, template_id, name, work_date, start_at, end_at, source, created_by_user_id)
+           SELECT $1, t.outlet_id, $2, t.id, t.name, d, ((d + t.start_time) AT TIME ZONE o.timezone),
+                  ((d + t.start_time) AT TIME ZONE o.timezone)
+                    + CASE WHEN t.end_time > t.start_time THEN t.end_time - t.start_time ELSE t.end_time - t.start_time + interval '24 hours' END,
+                  'SCHEDULE', $3
+             FROM shift_templates t JOIN outlets o ON o.id = t.outlet_id, unnest($4::date[]) AS d
+            WHERE t.id = $5
+            RETURNING id, work_date::text work_date, start_at, (end_at <= now()) AS past`,
+          [actor.businessId, dto.cashierUserId, actor.userId, dates, dto.templateId],
+        );
+        const past = rows.find((r) => r.past);
+        if (past) throw appError(409, 'ASSIGNMENT_PAST', `Tanggal ${past.work_date} sudah lewat. Jadwal hanya bisa dibuat untuk shift yang belum selesai.`);
+        await writeAudit(tx, {
+          ...actor, actorUserId: actor.userId, action: 'schedule.assign', entityType: 'shift_assignment', entityId: rows[0].id,
+          newValues: { cashierUserId: dto.cashierUserId, cashierName: cashier.full_name, templateId: dto.templateId, dates },
+        });
+        return { created: rows.length, assignmentIds: rows.map((r) => r.id) };
+      } catch (e) {
+        if (isExclusionViolation(e)) throw appError(409, 'SCHEDULE_OVERLAP', `${cashier.full_name} sudah punya jadwal yang waktunya bertumpuk dengan salah satu tanggal itu.`);
+        if (isUniqueViolation(e)) throw appError(409, 'DUPLICATE_ASSIGNMENT', `${cashier.full_name} sudah dijadwalkan di shift itu pada salah satu tanggal tersebut.`);
+        throw e;
+      }
+    });
+  }
+
+  /** Izin dadakan: jendela kerja mulai sekarang. Sama seperti jadwal biasa, kasir tetap absen lewat "Absen & Buka Shift". */
+  async createAdHoc(actor: Actor, dto: AdHocDto) {
+    return this.db.transaction(async (tx) => {
+      const cashier = await this.cashierOf(tx, actor, dto.cashierUserId);
+      try {
+        const { rows } = await tx.query<{ id: string; start_at: Date; end_at: Date }>(
+          `INSERT INTO shift_assignments (business_id, outlet_id, cashier_user_id, name, work_date, start_at, end_at, source, note, created_by_user_id)
+           SELECT $1, $2, $3, 'Izin dadakan', (now() AT TIME ZONE o.timezone)::date, now(), now() + make_interval(mins => $4::int), 'AD_HOC', $5, $6
+             FROM outlets o WHERE o.id = $2
+           RETURNING id, start_at, end_at`,
+          [actor.businessId, cashier.outlet_id, dto.cashierUserId, dto.durationMinutes, dto.note, actor.userId],
+        );
+        await writeAudit(tx, {
+          ...actor, actorUserId: actor.userId, action: 'schedule.ad_hoc', entityType: 'shift_assignment', entityId: rows[0].id,
+          newValues: { cashierUserId: dto.cashierUserId, cashierName: cashier.full_name, durationMinutes: dto.durationMinutes, note: dto.note },
+        });
+        return { id: rows[0].id, startAt: rows[0].start_at, endAt: rows[0].end_at };
+      } catch (e) {
+        if (isExclusionViolation(e)) {
+          throw appError(409, 'SCHEDULE_OVERLAP', `${cashier.full_name} sudah punya jadwal yang berjalan atau segera mulai dalam rentang itu. Perpendek durasinya, atau minta kasir absen sesuai jadwalnya.`);
+        }
+        throw e;
+      }
+    });
+  }
+
+  /** Membatalkan penugasan yang belum dipakai dan belum lewat. Yang sudah ada absennya tidak bisa dibatalkan. */
+  async cancelAssignment(actor: Actor, id: string) {
+    assertUuid(id, 'Penugasan');
+    return this.db.transaction(async (tx) => {
+      const { rows } = await tx.query<{ id: string; cancelled_at: Date | null; used: boolean; past: boolean; name: string; cashier_user_id: string }>(
+        `SELECT a.id, a.cancelled_at, a.name, a.cashier_user_id, (end_at <= now()) past,
+                (EXISTS (SELECT 1 FROM attendances t WHERE t.assignment_id = a.id) OR EXISTS (SELECT 1 FROM shifts s WHERE s.assignment_id = a.id)) used
+           FROM shift_assignments a WHERE a.id = $1 AND a.business_id = $2 FOR UPDATE`,
+        [id, actor.businessId],
+      );
+      const a = rows[0];
+      if (!a) throw appError(404, 'NOT_FOUND', 'Penugasan tidak ditemukan');
+      if (a.cancelled_at) throw appError(409, 'ALREADY_CANCELLED', 'Penugasan ini sudah dibatalkan.');
+      if (a.used) throw appError(409, 'ASSIGNMENT_USED', 'Kasir sudah absen/membuka shift pada penugasan ini, tidak bisa dibatalkan.');
+      if (a.past) throw appError(409, 'ASSIGNMENT_PAST', 'Jadwal yang sudah lewat tidak bisa diubah.');
+      await tx.query(`UPDATE shift_assignments SET cancelled_at = now(), cancelled_by_user_id = $2 WHERE id = $1`, [id, actor.userId]);
+      await writeAudit(tx, { ...actor, actorUserId: actor.userId, action: 'schedule.cancel', entityType: 'shift_assignment', entityId: id, oldValues: { name: a.name, cashierUserId: a.cashier_user_id } });
+      return { id };
+    });
+  }
+
+  /** Rekap absensi per kasir dan per penugasan pada rentang tanggal. Penugasan yang belum berakhir tidak dihitung "tidak hadir". */
+  async attendance(actor: Actor, range: ScheduleRange) {
+    const { assignments } = await this.schedule(actor, range);
+    const byCashier = new Map<string, { cashierUserId: string; cashierName: string; scheduled: number; present: number; late: number; absent: number; totalLateMinutes: number }>();
+    for (const a of assignments) {
+      const s = byCashier.get(a.cashierUserId) ?? { cashierUserId: a.cashierUserId, cashierName: a.cashierName, scheduled: 0, present: 0, late: 0, absent: 0, totalLateMinutes: 0 };
+      if (a.status === 'PRESENT' || a.status === 'LATE' || a.status === 'ABSENT') {
+        s.scheduled += 1;
+        if (a.status === 'PRESENT') s.present += 1;
+        if (a.status === 'LATE') { s.late += 1; s.totalLateMinutes += a.lateMinutes; }
+        if (a.status === 'ABSENT') s.absent += 1;
+      }
+      byCashier.set(a.cashierUserId, s);
+    }
+    return { items: assignments, summary: [...byCashier.values()].sort((x, y) => x.cashierName.localeCompare(y.cashierName)) };
+  }
+
+  // ── Sisi kasir ─────────────────────────────────────────────────────────
+
+  /**
+   * Menentukan apakah kasir boleh absen + buka shift sekarang: harus ada penugasan aktif yang belum dipakai,
+   * dari EARLY_TOLERANCE_MINUTES sebelum jam mulai sampai jam selesai. Bila belum/tidak boleh, kembalikan alasan dan jadwal berikutnya.
+   * `lock` mengunci baris penugasan yang dipilih saat dipakai membuka shift.
+   */
+  async resolveWindow(db: Queryable, userId: string, lock = false): Promise<OpenWindow> {
+    const { rows } = await db.query<{ id: string; name: string; start_at: Date; end_at: Date; used: boolean; now: Date }>(
+      `SELECT a.id, a.name, a.start_at, a.end_at, now() AS now,
+              EXISTS (SELECT 1 FROM shifts s WHERE s.assignment_id = a.id) AS used
+         FROM shift_assignments a
+        WHERE a.cashier_user_id = $1 AND a.cancelled_at IS NULL
+          AND a.end_at > now() - interval '24 hours' AND a.start_at < now() + interval '7 days'
+        ORDER BY a.start_at`,
+      [userId],
+    );
+    const tolerance = EARLY_TOLERANCE_MINUTES * 60_000;
+    const now = rows[0]?.now ?? new Date();
+    const nowMs = now.getTime();
+    const open = rows.find((r) => !r.used && r.start_at.getTime() - tolerance <= nowMs && nowMs < r.end_at.getTime());
+    if (open) {
+      if (lock) await db.query(`SELECT 1 FROM shift_assignments WHERE id = $1 FOR UPDATE`, [open.id]);
+      return { allowed: true, assignment: { id: open.id, name: open.name, startAt: open.start_at, endAt: open.end_at, lateMinutes: Math.max(0, Math.floor((nowMs - open.start_at.getTime()) / 60_000)) } };
+    }
+    const upcoming = rows.find((r) => !r.used && r.start_at.getTime() - tolerance > nowMs);
+    const next = upcoming ? { name: upcoming.name, startAt: upcoming.start_at, endAt: upcoming.end_at, opensAt: new Date(upcoming.start_at.getTime() - tolerance) } : null;
+    const usedNow = rows.find((r) => r.used && r.start_at.getTime() - tolerance <= nowMs && nowMs < r.end_at.getTime());
+    if (usedNow) {
+      return { allowed: false, code: 'ASSIGNMENT_USED', next, message: `Jadwal ${usedNow.name} Anda sudah dipakai untuk absen dan buka shift. Bila perlu membuka lagi, minta Owner membuat izin dadakan.` };
+    }
+    if (upcoming) {
+      return {
+        allowed: false, code: 'TOO_EARLY', next,
+        message: `Belum waktunya. Jadwal berikutnya: ${upcoming.name}, mulai ${fmtDateTimeShort(upcoming.start_at)}. Anda bisa absen mulai ${fmtDateTimeShort(next!.opensAt)}.`,
+      };
+    }
+    const ended = [...rows].reverse().find((r) => r.end_at.getTime() <= nowMs);
+    if (ended) {
+      return { allowed: false, code: 'SCHEDULE_ENDED', next: null, message: `Jadwal ${ended.name} Anda sudah berakhir pukul ${fmtDateTimeShort(ended.end_at)}. Hubungi Owner bila perlu bekerja di luar jadwal.` };
+    }
+    return { allowed: false, code: 'NOT_SCHEDULED', next: null, message: 'Anda tidak punya jadwal shift saat ini. Hubungi Owner untuk dijadwalkan atau diberi izin dadakan.' };
+  }
+
+  /** Jadwal kasir (sekarang sampai 7 hari ke depan) beserta status boleh-absen untuk layar kasir. */
+  async mySchedule(userId: string) {
+    const window = await this.resolveWindow(this.db, userId);
+    const { rows } = await this.db.query<AssignmentRow>(
+      `${ASSIGNMENT_SELECT}
+        WHERE a.cashier_user_id = $1 AND a.cancelled_at IS NULL AND a.end_at > now() - interval '12 hours' AND a.start_at < now() + interval '8 days'
+        ORDER BY a.start_at`,
+      [userId],
+    );
+    return {
+      canOpen: window.allowed,
+      assignment: window.allowed ? window.assignment : null,
+      reason: window.allowed ? null : { code: window.code, message: window.message },
+      next: window.allowed ? null : window.next,
+      upcoming: rows.map(present),
+    };
+  }
+}

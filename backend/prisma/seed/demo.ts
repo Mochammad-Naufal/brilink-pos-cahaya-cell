@@ -102,5 +102,25 @@ await withTransaction(async (db) => {
     code: 'TOPUP_EWALLET', name: 'Top Up E-Wallet', flow: 'CASH_IN_ACCOUNT_OUT', feeFollows: false, sort: 3,
     tiers: [[0, null, 2_500]],
   });
+  // Template shift sesuai jam kerja Cahaya Cell (di produksi Owner membuatnya sendiri lewat halaman Jadwal & Absensi)
+  for (const [name, start, end] of [['Shift 1', '07:00', '14:00'], ['Shift 2', '14:00', '21:00']] as const) {
+    await db.query(
+      `INSERT INTO shift_templates (business_id, outlet_id, name, start_time, end_time, updated_at) VALUES ($1, $2, $3, $4::time, $5::time, now())
+       ON CONFLICT (outlet_id, lower(name)) DO NOTHING`,
+      [businessId, outletId, name, start, end],
+    );
+  }
+  // Jadwal contoh: kedua kasir demo di kedua shift, kemarin sampai 7 hari ke depan (supaya mudah diuji kapan saja)
+  await db.query(
+    `INSERT INTO shift_assignments (business_id, outlet_id, cashier_user_id, template_id, name, work_date, start_at, end_at, source, created_by_user_id)
+     SELECT $1, t.outlet_id, u.id, t.id, t.name, d, ((d + t.start_time) AT TIME ZONE o.timezone),
+            ((d + t.start_time) AT TIME ZONE o.timezone) + (t.end_time - t.start_time), 'SCHEDULE', $2
+       FROM shift_templates t JOIN outlets o ON o.id = t.outlet_id
+       CROSS JOIN users u
+       CROSS JOIN LATERAL generate_series(((now() AT TIME ZONE o.timezone)::date - 1), ((now() AT TIME ZONE o.timezone)::date + 7), interval '1 day') AS g(d)
+      WHERE t.outlet_id = $3 AND t.end_time > t.start_time AND u.username IN ('kasir_demo_1', 'kasir_demo_2')
+     ON CONFLICT DO NOTHING`,
+    [businessId, ownerId, outletId],
+  );
   console.log('Seed demo selesai. Kasir demo: kasir_demo_1 / kasir_demo_2.');
 });

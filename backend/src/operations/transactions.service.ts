@@ -5,6 +5,7 @@ import { localPeriod, nextNumber, postJournal, systemCoaId, type JournalLine } f
 import { DatabaseService, type Queryable } from '../database/database.service.js';
 import type { Actor } from '../settings/services.service.js';
 import type { CreateTransactionDto } from './operations.schemas.js';
+import { sweepOverdueShifts } from '../common/shift-sweep.js';
 import { ShiftsService } from './shifts.service.js';
 
 interface TxRow {
@@ -105,9 +106,15 @@ export class TransactionsService {
    * Fee diakui sebagai pendapatan 4101. Fee tunai masuk ke laci kasir pelaku; fee transfer ke rekening penerima.
    */
   async create(actor: Actor, dto: CreateTransactionDto) {
+    await sweepOverdueShifts(this.db, actor.userId); // shift yang terlewat > batas harus sudah tertutup sebelum transaksi dicatat
     return this.db.transaction(async (tx) => {
       const shift = await this.shifts.openShiftOf(tx, actor.userId, 'SHARE');
-      if (!shift) throw appError(409, 'NO_OPEN_SHIFT', 'Buka shift terlebih dahulu sebelum mencatat transaksi.');
+      if (!shift) {
+        if (await this.shifts.recentAutoClose(tx, actor.userId)) {
+          throw appError(409, 'SHIFT_AUTO_CLOSED', 'Shift Anda sudah ditutup otomatis oleh sistem karena tidak ditutup setelah jadwalnya berakhir. Absen dan buka shift baru sesuai jadwal.');
+        }
+        throw appError(409, 'NO_OPEN_SHIFT', 'Buka shift terlebih dahulu sebelum mencatat transaksi.');
+      }
 
       // Kirim ulang dengan kunci yang sama mengembalikan transaksi yang sama, bukan transaksi ganda.
       const dup = await tx.query<TxRow & { cashier_user_id: string }>(`${SELECT_VIEW.replace('SELECT t.id', 'SELECT t.cashier_user_id, t.id')} WHERE t.business_id = $1 AND t.idempotency_key = $2`, [actor.businessId, dto.idempotencyKey]);

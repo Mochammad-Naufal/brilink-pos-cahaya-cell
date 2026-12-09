@@ -2,7 +2,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import { appError, isUniqueViolation } from '../common/app-error.js';
 import { writeAudit } from '../common/audit.js';
 import { postJournal, systemCoaId, type JournalLine } from '../common/ledger.js';
+import { sweepOverdueShifts } from '../common/shift-sweep.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
+import { AUTO_CLOSE_AFTER_HOURS } from '../schedule/schedule.constants.js';
+import { ScheduleService } from '../schedule/schedule.service.js';
 import type { Actor } from '../settings/services.service.js';
 import type { CloseShiftDto } from './operations.schemas.js';
 
@@ -27,7 +30,22 @@ export interface ClosingLine {
 
 @Injectable()
 export class ShiftsService {
-  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly db: DatabaseService,
+    @Inject(ScheduleService) private readonly schedule: ScheduleService,
+  ) {}
+
+  /** Penutupan otomatis terakhir milik kasir (48 jam terakhir) bila belum ada shift baru sesudahnya, untuk pesan di layar kasir. */
+  async recentAutoClose(db: Queryable, userId: string) {
+    const { rows } = await db.query<{ id: string; closed_at: Date }>(
+      `SELECT id, closed_at FROM shifts s
+        WHERE s.cashier_user_id = $1 AND s.close_type = 'AUTO' AND s.closed_at > now() - interval '48 hours'
+          AND NOT EXISTS (SELECT 1 FROM shifts n WHERE n.cashier_user_id = s.cashier_user_id AND n.opened_at > s.opened_at)
+        ORDER BY s.closed_at DESC LIMIT 1`,
+      [userId],
+    );
+    return rows[0] ? { shiftId: rows[0].id, closedAt: rows[0].closed_at } : null;
+  }
 
   /** Shift terbuka milik kasir (atau null). `lock` dipakai saat menulis agar tidak berbenturan dengan penutupan shift. */
   async openShiftOf(db: Queryable, userId: string, lock: 'SHARE' | 'UPDATE' | null = null): Promise<ShiftRow | null> {
@@ -51,6 +69,7 @@ export class ShiftsService {
 
   /** Keadaan shift saat ini untuk layar kasir: shift terbuka (bila ada), kas laci, dan ringkasan transaksi shift. */
   async current(userId: string) {
+    await sweepOverdueShifts(this.db, userId);
     const shift = await this.openShiftOf(this.db, userId);
     const drawer = await this.drawerOf(this.db, userId);
     let summary = null;
@@ -68,27 +87,54 @@ export class ShiftsService {
         specialFeeCount: Number(rows[0].special),
       };
     }
+    let assignment: { name: string; startAt: Date; endAt: Date; autoCloseAt: Date } | null = null;
+    if (shift) {
+      const a = await this.db.query<{ name: string; start_at: Date; end_at: Date; auto_close_at: Date }>(
+        `SELECT a.name, a.start_at, a.end_at, a.end_at + make_interval(hours => $2::int) auto_close_at
+           FROM shifts s JOIN shift_assignments a ON a.id = s.assignment_id WHERE s.id = $1`,
+        [shift.id, AUTO_CLOSE_AFTER_HOURS],
+      );
+      if (a.rows[0]) assignment = { name: a.rows[0].name, startAt: a.rows[0].start_at, endAt: a.rows[0].end_at, autoCloseAt: a.rows[0].auto_close_at };
+    }
     return {
-      shift: shift && { id: shift.id, openedAt: shift.opened_at, openingCash: Number(shift.opening_cash) },
+      shift: shift && { id: shift.id, openedAt: shift.opened_at, openingCash: Number(shift.opening_cash), assignment },
       drawer: { id: drawer.id, name: drawer.name, balance: Number(drawer.current_balance) },
       summary,
+      recentAutoClose: shift ? null : await this.recentAutoClose(this.db, userId),
     };
   }
 
-  /** Buka shift. Kas awal = saldo laci sekarang (hasil hitung aktual shift sebelumnya, OD-SHIFT-02). */
+  /**
+   * Absen + buka shift (satu aksi). Hanya bila ada jadwal aktif yang belum dipakai: dari 30 menit sebelum jam mulai sampai jam selesai.
+   * Kas awal = saldo laci sekarang (hasil hitung aktual shift sebelumnya, OD-SHIFT-02). Keterlambatan dicatat, tidak memblokir.
+   */
   async open(actor: Actor & { outletId: string | null }) {
+    await sweepOverdueShifts(this.db, actor.userId);
     await this.db.transaction(async (tx) => {
+      // Satu pembukaan shift per kasir pada satu waktu: permintaan ganda (dua perangkat/klik dua kali) menunggu, lalu melihat hasilnya.
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`shift-open:${actor.userId}`]);
+      if (await this.openShiftOf(tx, actor.userId, 'UPDATE')) throw appError(409, 'SHIFT_ALREADY_OPEN', 'Anda sudah memiliki shift yang terbuka.');
+      const window = await this.schedule.resolveWindow(tx, actor.userId, true);
+      if (!window.allowed) throw appError(409, window.code, window.message, { next: window.next });
       const drawer = await this.drawerOf(tx, actor.userId, true);
       const opening = Number(drawer.current_balance);
       if (opening < 0) throw appError(409, 'DRAWER_NEGATIVE', 'Saldo laci tercatat negatif. Hubungi Owner sebelum membuka shift.');
       const { rows: outletRows } = await tx.query<{ outlet_id: string }>(`SELECT outlet_id FROM users WHERE id = $1`, [actor.userId]);
       try {
         const { rows } = await tx.query<{ id: string }>(
-          `INSERT INTO shifts (business_id, outlet_id, cashier_user_id, cash_drawer_account_id, opening_cash, updated_at)
-           VALUES ($1, $2, $3, $4, $5, now()) RETURNING id`,
-          [actor.businessId, outletRows[0].outlet_id, actor.userId, drawer.id, opening],
+          `INSERT INTO shifts (business_id, outlet_id, cashier_user_id, cash_drawer_account_id, opening_cash, assignment_id, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, now()) RETURNING id`,
+          [actor.businessId, outletRows[0].outlet_id, actor.userId, drawer.id, opening, window.assignment.id],
         );
-        await writeAudit(tx, { ...actor, actorUserId: actor.userId, action: 'shift.open', entityType: 'shift', entityId: rows[0].id, newValues: { openingCash: opening } });
+        await tx.query(
+          `INSERT INTO attendances (business_id, outlet_id, cashier_user_id, assignment_id, shift_id, checked_in_at, late_minutes)
+           VALUES ($1, $2, $3, $4, $5, now(), $6)`,
+          [actor.businessId, outletRows[0].outlet_id, actor.userId, window.assignment.id, rows[0].id, window.assignment.lateMinutes],
+        );
+        await writeAudit(tx, {
+          ...actor, actorUserId: actor.userId, action: 'shift.open', entityType: 'shift', entityId: rows[0].id,
+          newValues: { openingCash: opening, assignmentId: window.assignment.id, lateMinutes: window.assignment.lateMinutes },
+        });
       } catch (e) {
         if (isUniqueViolation(e)) throw appError(409, 'SHIFT_ALREADY_OPEN', 'Anda sudah memiliki shift yang terbuka.');
         throw e;
@@ -112,6 +158,7 @@ export class ShiftsService {
 
   /** Daftar yang harus diisi kasir saat tutup shift, beserta saldo menurut pembukuan. */
   async closingPreview(userId: string) {
+    await sweepOverdueShifts(this.db, userId);
     const shift = await this.openShiftOf(this.db, userId);
     if (!shift) throw appError(409, 'NO_OPEN_SHIFT', 'Tidak ada shift yang terbuka.');
     return { shiftId: shift.id, accounts: await this.requiredAccounts(this.db, shift, false) };
@@ -122,6 +169,7 @@ export class ShiftsService {
    * Selisih dibukukan ke akun 5101 sehingga saldo buku = saldo aktual, dan catatan wajib bila ada selisih.
    */
   async close(actor: Actor, dto: CloseShiftDto) {
+    await sweepOverdueShifts(this.db, actor.userId);
     return this.db.transaction(async (tx) => {
       const shift = await this.openShiftOf(tx, actor.userId, 'UPDATE');
       if (!shift) throw appError(409, 'NO_OPEN_SHIFT', 'Tidak ada shift yang terbuka.');

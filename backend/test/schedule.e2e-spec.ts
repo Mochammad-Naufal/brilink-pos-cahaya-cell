@@ -1,0 +1,419 @@
+// Tes jadwal shift, absensi (bersamaan dengan buka shift), izin dadakan, dan tutup shift otomatis ke PostgreSQL sungguhan.
+// Hanya berjalan bila TEST_DATABASE_URL diisi. Setiap tes memakai kasir baru agar saling terpisah.
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import bcrypt from 'bcryptjs';
+import pg from 'pg';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { checkIntegrity } from '../scripts/check-integrity.js';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/app.setup.js';
+import { grantNow } from './helpers/schedule.js';
+
+const url = process.env.TEST_DATABASE_URL;
+const PASSWORD = 'PasswordUji-12345';
+const rand = () => randomBytes(4).toString('hex');
+const FAR = '2031-03-15'; // tanggal masa depan yang pasti belum lewat
+
+describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
+  let app: INestApplication;
+  let pool: pg.Pool;
+  let businessId: string;
+  let outletId: string;
+  let ownerId: string;
+  let owner: string;
+  const http = () => app.getHttpServer();
+  const as = (t: string) => ({ Authorization: `Bearer ${t}` });
+  const ownerGet = (path: string) => request(http()).get(`/api/v1/owner/${path}`).set(as(owner));
+  const ownerPost = (path: string, body: object) => request(http()).post(`/api/v1/owner/${path}`).set(as(owner)).send(body);
+
+  async function loginAs(username: string) {
+    return (await request(http()).post('/api/v1/auth/login').send({ username, password: PASSWORD })).body.accessToken as string;
+  }
+  async function newCashier() {
+    const username = `k_${rand()}`;
+    const res = await request(http()).post('/api/v1/settings/cashiers').set(as(owner)).send({ fullName: `Kasir ${username}`, username, openingCash: 500_000 }).expect(201);
+    const id = res.body.cashier.id as string;
+    await pool.query(`UPDATE users SET password_hash = $2, must_change_password = false WHERE id = $1`, [id, await bcrypt.hash(PASSWORD, 4)]);
+    const drawerId = (await pool.query(`SELECT id FROM operational_accounts WHERE cashier_user_id = $1`, [id])).rows[0].id as string;
+    const token = await loginAs(username);
+    return {
+      id, drawerId, token,
+      open: () => request(http()).post('/api/v1/cashier/shift/open').set(as(token)),
+      shift: () => request(http()).get('/api/v1/cashier/shift').set(as(token)),
+      schedule: () => request(http()).get('/api/v1/cashier/schedule').set(as(token)),
+      trx: (body: object) => request(http()).post('/api/v1/cashier/transactions').set(as(token)).send({ idempotencyKey: randomUUID(), ...body }),
+    };
+  }
+  async function newTemplate(startTime = '07:00', endTime = '14:00') {
+    const res = await ownerPost('shift-templates', { name: `T${rand()}`, startTime, endTime }).expect(201);
+    return res.body as { id: string; name: string; startTime: string; endTime: string; crossesMidnight: boolean; isActive: boolean };
+  }
+  /** Penugasan langsung lewat SQL pada waktu relatif terhadap sekarang (untuk batas waktu yang tidak bisa dibuat lewat API). */
+  async function rawAssignment(cashierId: string, startOffset: string, endOffset: string) {
+    return grantNow(pool, cashierId, { startOffset, endOffset });
+  }
+  const range = (from = '2020-01-01', to = '2020-02-01') => `from=${from}&to=${to}`;
+  /** Tanggal Jakarta relatif terhadap hari ini (server uji berzona UTC, jadi jangan memakai toISOString mentah). */
+  const jakartaDate = (offsetDays = 0) => new Date(Date.now() + 7 * 3_600_000 + offsetDays * 86_400_000).toISOString().slice(0, 10);
+
+  beforeAll(async () => {
+    Object.assign(process.env, { DATABASE_URL: url, JWT_ACCESS_SECRET: 'kunci-uji-operasional-minimal-32-karakter-12', BCRYPT_COST: '4' });
+    pool = new pg.Pool({ connectionString: url, max: 3 });
+    businessId = (await pool.query(`SELECT id FROM businesses LIMIT 1`)).rows[0].id;
+    outletId = (await pool.query(`SELECT id FROM outlets LIMIT 1`)).rows[0].id;
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app);
+    await app.init();
+    const username = `o_${rand()}`;
+    ownerId = (await pool.query(
+      `INSERT INTO users (business_id, username, full_name, role, password_hash, must_change_password, updated_at) VALUES ($1, $2, 'Owner Uji', 'OWNER', $3, false, now()) RETURNING id`,
+      [businessId, username, await bcrypt.hash(PASSWORD, 4)],
+    )).rows[0].id;
+    owner = await loginAs(username);
+  });
+  afterAll(async () => {
+    expect(await checkIntegrity(pool)).toEqual([]);
+    await app?.close();
+    await pool?.end();
+  });
+
+  it('hak akses: endpoint Owner menolak Kasir (403) dan tanpa token (401); endpoint kasir menolak Owner', async () => {
+    const c = await newCashier();
+    for (const p of [`shift-templates`, `schedule?${range()}`, `attendance?${range()}`]) {
+      await request(http()).get(`/api/v1/owner/${p}`).set(as(c.token)).expect(403);
+      await request(http()).get(`/api/v1/owner/${p}`).expect(401);
+    }
+    await request(http()).post('/api/v1/owner/schedule/ad-hoc').set(as(c.token)).send({ cashierUserId: c.id, note: 'coba' }).expect(403);
+    await request(http()).get('/api/v1/cashier/schedule').set(as(owner)).expect(403);
+    await request(http()).get('/api/v1/cashier/schedule').expect(401);
+  });
+
+  describe('template shift', () => {
+    it('dibuat dengan validasi, nama unik per gerai, dan shift lewat tengah malam dikenali', async () => {
+      const t = await newTemplate('07:00', '14:00');
+      expect(t).toMatchObject({ startTime: '07:00', endTime: '14:00', crossesMidnight: false, isActive: true });
+      const night = await newTemplate('22:00', '06:00');
+      expect(night.crossesMidnight).toBe(true);
+      await ownerPost('shift-templates', { name: t.name.toLowerCase(), startTime: '08:00', endTime: '09:00' }).expect(409);
+      await ownerPost('shift-templates', { name: 'Sama', startTime: '08:00', endTime: '08:00' }).expect(400);
+      await ownerPost('shift-templates', { name: 'Salah', startTime: '8:00', endTime: '09:00' }).expect(400);
+      await ownerPost('shift-templates', { name: 'Salah', startTime: '24:00', endTime: '09:00' }).expect(400);
+      await ownerPost('shift-templates', { name: '  ', startTime: '08:00', endTime: '09:00' }).expect(400);
+      expect((await ownerGet('shift-templates').expect(200)).body.map((x: { id: string }) => x.id)).toContain(t.id);
+    });
+
+    it('diubah dan dinonaktifkan; template nonaktif tidak bisa dipakai menjadwalkan; id aneh = 404', async () => {
+      const t = await newTemplate();
+      const c = await newCashier();
+      const upd = await request(http()).patch(`/api/v1/owner/shift-templates/${t.id}`).set(as(owner)).send({ endTime: '15:00' }).expect(200);
+      expect(upd.body.endTime).toBe('15:00');
+      await request(http()).patch(`/api/v1/owner/shift-templates/${t.id}`).set(as(owner)).send({ endTime: '07:00' }).expect(400); // sama dengan jam mulai
+      await request(http()).patch(`/api/v1/owner/shift-templates/${t.id}`).set(as(owner)).send({}).expect(400);
+      await request(http()).patch(`/api/v1/owner/shift-templates/${t.id}`).set(as(owner)).send({ isActive: false }).expect(200);
+      expect((await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: [FAR] }).expect(409)).body.code).toBe('TEMPLATE_INACTIVE');
+      await request(http()).patch(`/api/v1/owner/shift-templates/bukan-uuid`).set(as(owner)).send({ isActive: true }).expect(404);
+      await request(http()).patch(`/api/v1/owner/shift-templates/${randomUUID()}`).set(as(owner)).send({ isActive: true }).expect(404);
+    });
+  });
+
+  describe('penugasan jadwal', () => {
+    it('jam dihitung dalam waktu Jakarta, termasuk shift yang melewati tengah malam', async () => {
+      const day = await newTemplate('07:00', '14:00');
+      const night = await newTemplate('22:00', '06:00');
+      const c = await newCashier();
+      await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: day.id, dates: [FAR] }).expect(201);
+      await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: night.id, dates: ['2031-03-16'] }).expect(201);
+      const list = (await ownerGet(`schedule?from=${FAR}&to=2031-03-16&cashierUserId=${c.id}`).expect(200)).body.assignments as Array<{ name: string; startAt: string; endAt: string; status: string }>;
+      const d = list.find((x) => x.name === day.name)!;
+      expect([d.startAt, d.endAt]).toEqual(['2031-03-15T00:00:00.000Z', '2031-03-15T07:00:00.000Z']); // 07.00–14.00 WIB
+      const n = list.find((x) => x.name === night.name)!;
+      expect([n.startAt, n.endAt]).toEqual(['2031-03-16T15:00:00.000Z', '2031-03-16T23:00:00.000Z']); // 22.00 WIB s.d. 06.00 WIB hari berikutnya
+      expect(d.status).toBe('UPCOMING');
+    });
+
+    it('tidak boleh tumpang tindih; berdampingan (07-14 lalu 14-21) boleh; kasir lain di slot sama boleh; duplikat ditolak', async () => {
+      const a = await newTemplate('07:00', '14:00');
+      const b = await newTemplate('14:00', '21:00');
+      const overlap = await newTemplate('10:00', '16:00');
+      const c1 = await newCashier();
+      const c2 = await newCashier();
+      await ownerPost('schedule/assignments', { cashierUserId: c1.id, templateId: a.id, dates: [FAR] }).expect(201);
+      await ownerPost('schedule/assignments', { cashierUserId: c1.id, templateId: b.id, dates: [FAR] }).expect(201);
+      expect((await ownerPost('schedule/assignments', { cashierUserId: c1.id, templateId: overlap.id, dates: [FAR] }).expect(409)).body.code).toBe('SCHEDULE_OVERLAP');
+      await ownerPost('schedule/assignments', { cashierUserId: c2.id, templateId: a.id, dates: [FAR] }).expect(201);
+      const dup = await ownerPost('schedule/assignments', { cashierUserId: c1.id, templateId: a.id, dates: [FAR] }).expect(409);
+      expect(['SCHEDULE_OVERLAP', 'DUPLICATE_ASSIGNMENT']).toContain(dup.body.code);
+    });
+
+    it('banyak tanggal sekaligus atomik: satu tanggal lampau membatalkan semuanya; tanggal kembar dalam satu permintaan dilebur', async () => {
+      const t = await newTemplate('07:00', '14:00');
+      const c = await newCashier();
+      const bad = await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: ['2031-04-01', '2020-01-01'] }).expect(409);
+      expect(bad.body.code).toBe('ASSIGNMENT_PAST');
+      expect(((await ownerGet(`schedule?${range('2020-01-01', '2031-04-30')}&cashierUserId=${c.id}`).expect(400)).body.message)).toContain('93 hari'); // rentang terlalu lebar ditolak
+      expect(((await ownerGet(`schedule?${range('2031-03-31', '2031-04-30')}&cashierUserId=${c.id}`).expect(200)).body.assignments as unknown[]).length).toBe(0);
+      const ok = await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: ['2031-04-01', '2031-04-02', '2031-04-02'] }).expect(201);
+      expect(ok.body.created).toBe(2);
+    });
+
+    it('validasi: kasir harus ada dan aktif, tanggal valid, jumlah tanggal dibatasi', async () => {
+      const t = await newTemplate();
+      const c = await newCashier();
+      await ownerPost('schedule/assignments', { cashierUserId: randomUUID(), templateId: t.id, dates: [FAR] }).expect(404);
+      await ownerPost('schedule/assignments', { cashierUserId: ownerId, templateId: t.id, dates: [FAR] }).expect(404); // Owner bukan kasir
+      await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: randomUUID(), dates: [FAR] }).expect(404);
+      await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: [] }).expect(400);
+      await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: ['2031-02-30'] }).expect(400);
+      await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: Array.from({ length: 32 }, (_, i) => `2032-01-${String((i % 28) + 1).padStart(2, '0')}`) }).expect(400);
+      await pool.query(`UPDATE users SET account_status = 'INACTIVE' WHERE id = $1`, [c.id]);
+      expect((await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: [FAR] }).expect(409)).body.code).toBe('CASHIER_INACTIVE');
+    });
+
+    it('pembatalan: hanya yang belum dipakai dan belum lewat; tercatat di audit', async () => {
+      const t = await newTemplate();
+      const c = await newCashier();
+      const made = (await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: [FAR] }).expect(201)).body.assignmentIds[0] as string;
+      const del = (id: string) => request(http()).delete(`/api/v1/owner/schedule/assignments/${id}`).set(as(owner));
+      await del(made).expect(200);
+      expect((await del(made).expect(409)).body.code).toBe('ALREADY_CANCELLED');
+      expect(((await ownerGet(`schedule?${range(FAR, FAR)}&cashierUserId=${c.id}`).expect(200)).body.assignments as unknown[]).length).toBe(0);
+      expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action = 'schedule.cancel' AND entity_id = $1`, [made])).rows[0].n).toBe(1);
+      // sudah lewat
+      const past = await rawAssignment(c.id, '-3 hours', '-1 hour');
+      expect((await del(past).expect(409)).body.code).toBe('ASSIGNMENT_PAST');
+      // sudah dipakai absen
+      await rawAssignment(c.id, '-1 hour', '2 hours');
+      await c.open().expect(201);
+      const used = (await pool.query(`SELECT assignment_id FROM shifts WHERE cashier_user_id = $1 AND status = 'OPEN'`, [c.id])).rows[0].assignment_id as string;
+      expect((await del(used).expect(409)).body.code).toBe('ASSIGNMENT_USED');
+      await del('bukan-uuid').expect(404);
+      await del(randomUUID()).expect(404);
+    });
+  });
+
+  describe('absen + buka shift (jendela waktu)', () => {
+    it('tanpa jadwal: ditolak NOT_SCHEDULED, dan tidak ada shift terbentuk', async () => {
+      const c = await newCashier();
+      const r = await c.open().expect(409);
+      expect(r.body.code).toBe('NOT_SCHEDULED');
+      expect((await c.shift().expect(200)).body.shift).toBeNull();
+      const s = (await c.schedule().expect(200)).body;
+      expect(s).toMatchObject({ canOpen: false, assignment: null });
+      expect(s.reason.code).toBe('NOT_SCHEDULED');
+    });
+
+    it('batas awal: 29 menit sebelum mulai boleh, 31 menit sebelum mulai ditolak TOO_EARLY dengan jadwal berikutnya', async () => {
+      const early = await newCashier();
+      await rawAssignment(early.id, '31 minutes', '4 hours');
+      const r = await early.open().expect(409);
+      expect(r.body.code).toBe('TOO_EARLY');
+      expect(r.body.next.name).toBe('Uji');
+      expect(new Date(r.body.next.opensAt).getTime()).toBeLessThan(new Date(r.body.next.startAt).getTime());
+      const s = (await early.schedule().expect(200)).body;
+      expect(s.canOpen).toBe(false);
+      expect(s.next.startAt).toBeTruthy();
+
+      const ok = await newCashier();
+      await rawAssignment(ok.id, '29 minutes', '4 hours');
+      await ok.open().expect(201);
+      const att = (await pool.query(`SELECT late_minutes FROM attendances WHERE cashier_user_id = $1`, [ok.id])).rows[0];
+      expect(att.late_minutes).toBe(0); // datang lebih awal bukan telat
+    });
+
+    it('batas akhir: jadwal yang sudah berakhir ditolak SCHEDULE_ENDED', async () => {
+      const c = await newCashier();
+      await rawAssignment(c.id, '-5 hours', '-1 minute');
+      expect((await c.open().expect(409)).body.code).toBe('SCHEDULE_ENDED');
+      await rawAssignment(c.id, '-5 hours', '30 seconds'); // masih berlaku sebentar lagi
+      await c.open().expect(201);
+    });
+
+    it('terlambat dicatat (menit) tetapi tidak memblokir; absen dan shift terbentuk bersamaan dan saling terkait', async () => {
+      const c = await newCashier();
+      const aId = await rawAssignment(c.id, '-17 minutes', '5 hours');
+      const res = await c.open().expect(201);
+      expect(res.body.shift.assignment).toMatchObject({ name: 'Uji' });
+      expect(new Date(res.body.shift.assignment.autoCloseAt).getTime() - new Date(res.body.shift.assignment.endAt).getTime()).toBe(8 * 3_600_000);
+      const row = (await pool.query(
+        `SELECT a.late_minutes, a.assignment_id, a.shift_id, s.assignment_id s_assignment, s.id s_id FROM attendances a JOIN shifts s ON s.id = a.shift_id WHERE a.cashier_user_id = $1`, [c.id],
+      )).rows;
+      expect(row).toHaveLength(1);
+      expect(row[0]).toMatchObject({ late_minutes: 17, assignment_id: aId, s_assignment: aId });
+      expect(row[0].shift_id).toBe(row[0].s_id);
+      expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action = 'shift.open' AND entity_id = $1`, [row[0].s_id])).rows[0].n).toBe(1);
+    });
+
+    it('satu jadwal hanya sekali pakai: setelah dipakai lalu ditutup, buka lagi ditolak ASSIGNMENT_USED; shift terbuka tetap SHIFT_ALREADY_OPEN', async () => {
+      const c = await newCashier();
+      await rawAssignment(c.id, '-1 hour', '3 hours');
+      await c.open().expect(201);
+      expect((await c.open().expect(409)).body.code).toBe('SHIFT_ALREADY_OPEN');
+      const preview = (await request(http()).get('/api/v1/cashier/shift/closing-preview').set(as(c.token)).expect(200)).body.accounts as Array<{ accountId: string; expectedBalance: number }>;
+      await request(http()).post('/api/v1/cashier/shift/close').set(as(c.token)).send({ closings: preview.map((p) => ({ accountId: p.accountId, actualBalance: p.expectedBalance })) }).expect(200);
+      expect((await c.open().expect(409)).body.code).toBe('ASSIGNMENT_USED');
+      // Owner memberi izin dadakan, kasir bisa lanjut
+      await ownerPost('schedule/ad-hoc', { cashierUserId: c.id, durationMinutes: 30, note: 'Salah tutup shift' }).expect(409); // masih bertumpuk dengan jadwal lama
+      await pool.query(`UPDATE shift_assignments SET cancelled_at = now(), cancelled_by_user_id = $2 WHERE cashier_user_id = $1`, [c.id, ownerId]);
+      await ownerPost('schedule/ad-hoc', { cashierUserId: c.id, durationMinutes: 60, note: 'Salah tutup shift' }).expect(201);
+      await c.open().expect(201);
+    });
+
+    it('jadwal yang dibatalkan tidak bisa dipakai absen', async () => {
+      const c = await newCashier();
+      const t = await newTemplate();
+      const id = (await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: ['2031-05-05'] }).expect(201)).body.assignmentIds[0] as string;
+      await request(http()).delete(`/api/v1/owner/schedule/assignments/${id}`).set(as(owner)).expect(200);
+      expect((await c.open().expect(409)).body.code).toBe('NOT_SCHEDULED');
+    });
+
+    it('buka shift bersamaan dari dua perangkat: hanya satu shift dan satu absen', async () => {
+      const c = await newCashier();
+      await rawAssignment(c.id, '-1 hour', '3 hours');
+      const results = await Promise.all([c.open(), c.open(), c.open()]);
+      expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+      expect(results.filter((r) => r.status === 409).every((r) => r.body.code === 'SHIFT_ALREADY_OPEN')).toBe(true);
+      expect((await pool.query(`SELECT count(*)::int n FROM attendances WHERE cashier_user_id = $1`, [c.id])).rows[0].n).toBe(1);
+    });
+  });
+
+  describe('izin dadakan', () => {
+    it('Owner memberi izin: kasir bisa absen; alasan wajib; durasi dibatasi; tidak boleh bertumpuk jadwal aktif', async () => {
+      const c = await newCashier();
+      await ownerPost('schedule/ad-hoc', { cashierUserId: c.id, note: '' }).expect(400);
+      await ownerPost('schedule/ad-hoc', { cashierUserId: c.id, note: 'gantikan teman', durationMinutes: 10 }).expect(400);
+      await ownerPost('schedule/ad-hoc', { cashierUserId: c.id, note: 'gantikan teman', durationMinutes: 900 }).expect(400);
+      await ownerPost('schedule/ad-hoc', { cashierUserId: randomUUID(), note: 'gantikan teman' }).expect(404);
+      const made = (await ownerPost('schedule/ad-hoc', { cashierUserId: c.id, note: 'Menggantikan teman yang sakit' }).expect(201)).body as { id: string; startAt: string; endAt: string };
+      expect(new Date(made.endAt).getTime() - new Date(made.startAt).getTime()).toBe(480 * 60_000); // bawaan 8 jam
+      await ownerPost('schedule/ad-hoc', { cashierUserId: c.id, note: 'dobel' }).expect(409);
+      await c.open().expect(201);
+      expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action = 'schedule.ad_hoc' AND entity_id = $1`, [made.id])).rows[0].n).toBe(1);
+      expect((await pool.query(`SELECT late_minutes FROM attendances WHERE cashier_user_id = $1`, [c.id])).rows[0].late_minutes).toBe(0);
+    });
+  });
+
+  describe('rekap absensi', () => {
+    it('mengelompokkan hadir, telat, tidak hadir, dan jadwal yang belum berakhir tidak dihitung', async () => {
+      const t = await newTemplate('07:00', '14:00');
+      const c = await newCashier();
+      // telat 20 menit
+      await rawAssignment(c.id, '-20 minutes', '5 hours');
+      await c.open().expect(201);
+      // tidak hadir: jadwal lain yang sudah berakhir tanpa absen (dibuat setelahnya karena grantNow membatalkan jadwal aktif lain)
+      await pool.query(
+        `INSERT INTO shift_assignments (business_id, outlet_id, cashier_user_id, name, work_date, start_at, end_at, source, note, created_by_user_id)
+         VALUES ($1, $2, $3, 'Lama', current_date, now() - interval '10 hours', now() - interval '5 hours', 'AD_HOC', 'uji', $4)`,
+        [businessId, outletId, c.id, ownerId],
+      );
+      await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: [jakartaDate(2)] }).expect(201); // mendatang
+      const rec = (await ownerGet(`attendance?from=${jakartaDate(-2)}&to=${jakartaDate(3)}&cashierUserId=${c.id}`).expect(200)).body;
+      const sum = rec.summary.find((s: { cashierUserId: string }) => s.cashierUserId === c.id);
+      expect(sum).toMatchObject({ scheduled: 2, present: 0, late: 1, absent: 1, totalLateMinutes: 20 });
+      const statuses = rec.items.map((i: { status: string }) => i.status).sort();
+      expect(statuses).toEqual(['ABSENT', 'LATE', 'UPCOMING']);
+    });
+
+    it('rentang divalidasi', async () => {
+      await ownerGet('attendance').expect(400);
+      await ownerGet('attendance?from=2031-02-01&to=2031-01-01').expect(400);
+      await ownerGet('attendance?from=2031-01-01&to=2031-12-31').expect(400); // lebih dari 93 hari
+      await ownerGet('attendance?from=x&to=y').expect(400);
+      await ownerGet(`attendance?${range('2031-01-01', '2031-01-10')}&cashierUserId=bukan-uuid`).expect(400);
+    });
+  });
+
+  describe('tutup shift otomatis (kasir lupa menutup)', () => {
+    /** Membuat shift yang dibuka sah lalu jadwalnya digeser ke masa lalu, seolah kasir lupa menutup. */
+    async function forgottenShift(endedAgo: string) {
+      const c = await newCashier();
+      await rawAssignment(c.id, '-1 hour', '2 hours');
+      await c.open().expect(201);
+      await pool.query(
+        `UPDATE shift_assignments SET start_at = now() - $2::interval - interval '7 hours', end_at = now() - $2::interval WHERE cashier_user_id = $1 AND cancelled_at IS NULL`,
+        [c.id, endedAgo],
+      );
+      // Shift dibuka sebelum jadwal berakhir (seperti kenyataannya); geser waktu buka mengikuti jadwal yang digeser.
+      await pool.query(`UPDATE shifts SET opened_at = a.start_at + interval '10 minutes' FROM shift_assignments a WHERE a.id = shifts.assignment_id AND shifts.cashier_user_id = $1`, [c.id]);
+      return c;
+    }
+    const shiftRow = async (id: string) => (await pool.query(`SELECT s.id, s.status, s.close_type, s.closed_at, s.has_variance, a.end_at FROM shifts s JOIN shift_assignments a ON a.id = s.assignment_id WHERE s.cashier_user_id = $1 ORDER BY s.opened_at DESC LIMIT 1`, [id])).rows[0];
+
+    it('belum melewati 8 jam: tetap terbuka dan kasir masih bisa mencatat transaksi', async () => {
+      const c = await forgottenShift('7 hours 59 minutes');
+      const cur = (await c.shift().expect(200)).body;
+      expect(cur.shift).not.toBeNull();
+      expect((await shiftRow(c.id)).status).toBe('OPEN');
+    });
+
+    it('lewat 8 jam: ditutup otomatis, waktu tutup = jam selesai + 8 jam, tanpa jurnal selisih, tercatat di audit, kasir diberi tahu', async () => {
+      const c = await forgottenShift('8 hours 1 minute');
+      const journalsBefore = (await pool.query(`SELECT count(*)::int n FROM journal_entries`)).rows[0].n;
+      const cur = (await c.shift().expect(200)).body;
+      expect(cur.shift).toBeNull();
+      expect(cur.recentAutoClose).toMatchObject({ shiftId: expect.any(String) });
+      const row = await shiftRow(c.id);
+      expect(row).toMatchObject({ status: 'CLOSED', close_type: 'AUTO', has_variance: false });
+      expect(new Date(row.closed_at).getTime()).toBe(new Date(row.end_at).getTime() + 8 * 3_600_000);
+      expect((await pool.query(`SELECT count(*)::int n FROM journal_entries`)).rows[0].n).toBe(journalsBefore);
+      expect((await pool.query(`SELECT count(*)::int n FROM shift_account_closings WHERE shift_id = $1`, [row.id])).rows[0].n).toBe(0);
+      expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action = 'shift.auto_close' AND entity_id = $1`, [row.id])).rows[0].n).toBe(1);
+      // transaksi sesudahnya ditolak dengan pesan khusus
+      const t = await c.trx({ serviceId: randomUUID(), principalAccountId: randomUUID(), principalAmount: 1000 }).expect(409);
+      expect(t.body.code).toBe('SHIFT_AUTO_CLOSED');
+      // tutup shift manual juga tidak mungkin lagi
+      await request(http()).get('/api/v1/cashier/shift/closing-preview').set(as(c.token)).expect(409);
+    });
+
+    it('transaksi langsung pada shift yang sudah melewati batas ditolak (tanpa menunggu penyapuan lain) dan shift tertutup otomatis', async () => {
+      const c = await forgottenShift('8 hours 5 minutes');
+      const t = await c.trx({ serviceId: randomUUID(), principalAccountId: randomUUID(), principalAmount: 1000 }).expect(409);
+      expect(t.body.code).toBe('SHIFT_AUTO_CLOSED');
+      expect((await shiftRow(c.id)).close_type).toBe('AUTO');
+    });
+
+    it('penyapuan bersamaan aman: hanya satu catatan audit dan satu penutupan', async () => {
+      const c = await forgottenShift('9 hours');
+      await Promise.all([c.shift(), c.shift(), ownerGet('attention'), ownerGet('shifts?period=today'), c.shift()]);
+      const row = await shiftRow(c.id);
+      expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action = 'shift.auto_close' AND entity_id = $1`, [row.id])).rows[0].n).toBe(1);
+    });
+
+    it('Owner diberi tanda di "Perlu Tindakan" sampai ditandai selesai; daftar shift memuat closeType AUTO', async () => {
+      const c = await forgottenShift('10 hours');
+      const att = (await ownerGet('attention').expect(200)).body;
+      expect(att.actionItems.some((a: { closeType?: string }) => a.closeType === 'AUTO')).toBe(true);
+      const row = await shiftRow(c.id);
+      const mine = att.actionItems.find((a: { id: string }) => a.id === `var-${row.id}`);
+      expect(mine).toMatchObject({ closeType: 'AUTO', title: 'Kasir lupa menutup shift', severity: 'high', status: 'pending' });
+      const shifts = (await ownerGet('shifts?period=7d').expect(200)).body as Array<{ id: string; closeType: string; reconciliationStatus: string }>;
+      expect(shifts.find((s) => s.id === row.id)).toMatchObject({ closeType: 'AUTO', reconciliationStatus: 'pending' });
+      await request(http()).patch(`/api/v1/owner/shifts/${row.id}/review`).set(as(owner)).send({ status: 'RESOLVED', note: 'Kas sudah dihitung' }).expect(200);
+      const after = (await ownerGet('attention').expect(200)).body;
+      expect(after.actionItems.some((a: { id: string }) => a.id === `var-${row.id}`)).toBe(false);
+    });
+
+    it('setelah ditutup otomatis, kasir bisa absen dan buka shift baru; kas awal = saldo laci menurut sistem', async () => {
+      const c = await forgottenShift('9 hours');
+      const before = Number((await pool.query(`SELECT current_balance FROM operational_accounts WHERE id = $1`, [c.drawerId])).rows[0].current_balance);
+      await c.shift().expect(200);
+      await rawAssignment(c.id, '-10 minutes', '5 hours');
+      const res = await c.open().expect(201);
+      expect(res.body.shift.openingCash).toBe(before);
+      expect(res.body.recentAutoClose).toBeNull();
+    });
+  });
+
+  it('jadwal kasir: layar kasir menerima jadwal 7 hari ke depan dan status boleh-absen', async () => {
+    const c = await newCashier();
+    await rawAssignment(c.id, '-10 minutes', '5 hours');
+    const s = (await c.schedule().expect(200)).body;
+    expect(s.canOpen).toBe(true);
+    expect(s.assignment).toMatchObject({ name: 'Uji', lateMinutes: 10 });
+    expect(s.upcoming).toHaveLength(1);
+    expect(s.upcoming[0].status).toBe('WAITING');
+  });
+});

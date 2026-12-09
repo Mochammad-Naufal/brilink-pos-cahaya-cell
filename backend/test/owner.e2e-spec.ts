@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkIntegrity } from '../scripts/check-integrity.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
+import { grantNow } from './helpers/schedule.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const PASSWORD = 'PasswordUji-12345';
@@ -42,9 +43,11 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
     const id = res.body.cashier.id as string;
     await pool.query(`UPDATE users SET password_hash = $2, must_change_password = false WHERE id = $1`, [id, await bcrypt.hash(PASSWORD, 4)]);
     const drawerId = (await pool.query(`SELECT id FROM operational_accounts WHERE cashier_user_id = $1`, [id])).rows[0].id as string;
+    await grantNow(pool, id);
     const token = await loginAs(username);
     return {
       id, drawerId, token, username,
+      grant: () => grantNow(pool, id),
       open: () => request(http()).post('/api/v1/cashier/shift/open').set(as(token)).expect(201),
       trx: (body: object) => request(http()).post('/api/v1/cashier/transactions').set(as(token)).send({ idempotencyKey: randomUUID(), ...body }),
       close: (closings: object[]) => request(http()).post('/api/v1/cashier/shift/close').set(as(token)).send({ closings }),

@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { appError, assertUuid } from '../common/app-error.js';
 import { writeAudit } from '../common/audit.js';
 import { OUTLET_TIME_ZONE } from '../common/ledger.js';
+import { sweepOverdueShifts } from '../common/shift-sweep.js';
 import { DatabaseService } from '../database/database.service.js';
 import type { Actor } from '../settings/services.service.js';
 import { type DateRange, addDays, dayName, fmtDate, fmtDateTimeShort, fmtTime, inRangeSql, isoDate, previousRange, resolveRange, shortDay } from './owner.dates.js';
@@ -63,6 +64,7 @@ export class OwnerService {
 
   /** Ringkasan dashboard: gerai, KPI periode terpilih, grafik 7/30 hari, dan rekening operasional. */
   async overview(actor: Actor, q: RangeQuery) {
+    await sweepOverdueShifts(this.db);
     const r = resolveRange(q);
     const outletId = q.outletId ?? null;
     const cur = await this.totals(actor.businessId, r, outletId);
@@ -186,14 +188,15 @@ export class OwnerService {
 
   /** Riwayat shift pada rentang terpilih (berdasarkan waktu buka) dengan hasil hitung saat tutup. */
   async shifts(actor: Actor, q: RangeQuery) {
+    await sweepOverdueShifts(this.db);
     const r = resolveRange(q);
     const { rows } = await this.db.query<{
       id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date; closed_at: Date | null;
-      status: 'OPEN' | 'CLOSED'; opening_cash: string; has_variance: boolean; review: string; review_note: string | null;
+      status: 'OPEN' | 'CLOSED'; close_type: 'MANUAL' | 'AUTO'; opening_cash: string; has_variance: boolean; review: string; review_note: string | null;
       drawer_balance: string; cash_in: string; cash_out: string; drawer_expected: string | null; drawer_actual: string | null; total_variance: string | null;
       notes: string | null;
     }>(
-      `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at, s.closed_at, s.status, s.opening_cash,
+      `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at, s.closed_at, s.status, s.close_type, s.opening_cash,
               s.has_variance, s.owner_review_status review, s.owner_review_note review_note, d.current_balance drawer_balance,
               COALESCE((SELECT sum(l.amount) FROM ledger_entries l WHERE l.shift_id = s.id AND l.operational_account_id = s.cash_drawer_account_id AND l.side = 'DEBIT'), 0) cash_in,
               COALESCE((SELECT sum(l.amount) FROM ledger_entries l WHERE l.shift_id = s.id AND l.operational_account_id = s.cash_drawer_account_id AND l.side = 'CREDIT'), 0) cash_out,
@@ -230,8 +233,9 @@ export class OwnerService {
         actualCash: s.drawer_actual === null ? null : n(s.drawer_actual),
         variance,
         status: overdue ? 'overdue' : open ? 'open' : 'closed',
-        reconciliationStatus: open ? 'pending' : totalVar < 0 ? 'shortage' : totalVar > 0 ? 'overage' : 'balanced',
-        notes: s.notes ? `Selisih — ${s.notes}` : s.review_note ?? undefined,
+        reconciliationStatus: open || s.close_type === 'AUTO' ? 'pending' : totalVar < 0 ? 'shortage' : totalVar > 0 ? 'overage' : 'balanced',
+        closeType: s.close_type,
+        notes: s.close_type === 'AUTO' ? 'Ditutup otomatis oleh sistem: kasir tidak menutup shift. Kas belum dihitung fisik.' : s.notes ? `Selisih — ${s.notes}` : s.review_note ?? undefined,
         hasVariance: s.has_variance,
         ownerReviewStatus: s.review,
       };
@@ -266,19 +270,20 @@ export class OwnerService {
 
   /** Hal yang perlu dilihat Owner sekarang: selisih belum ditinjau, shift terlambat, shift aktif, dan fee khusus hari ini. */
   async attention(actor: Actor, outletId: string | null) {
+    await sweepOverdueShifts(this.db);
     const variance = await this.db.query<{
       id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date; closed_at: Date | null;
-      review: string; review_note: string | null; total_variance: string; expected: string | null; actual: string | null; detail: string | null;
+      review: string; review_note: string | null; total_variance: string | null; expected: string | null; actual: string | null; detail: string | null; close_type: 'MANUAL' | 'AUTO';
     }>(
       `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at, s.closed_at,
-              s.owner_review_status review, s.owner_review_note review_note,
+              s.owner_review_status review, s.owner_review_note review_note, s.close_type,
               (SELECT sum(c.variance) FROM shift_account_closings c WHERE c.shift_id = s.id) total_variance,
               dc.expected_balance expected, dc.actual_balance actual,
               (SELECT string_agg(a.name || ' ' || CASE WHEN c.variance < 0 THEN 'kurang ' ELSE 'lebih ' END || abs(c.variance)::text, ', ' ORDER BY a.name)
                  FROM shift_account_closings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id AND c.variance <> 0) detail
          FROM shifts s JOIN users u ON u.id = s.cashier_user_id JOIN outlets o ON o.id = s.outlet_id
          LEFT JOIN shift_account_closings dc ON dc.shift_id = s.id AND dc.operational_account_id = s.cash_drawer_account_id
-        WHERE s.business_id = $1 AND s.status = 'CLOSED' AND s.has_variance AND s.owner_review_status <> 'RESOLVED'
+        WHERE s.business_id = $1 AND s.status = 'CLOSED' AND (s.has_variance OR s.close_type = 'AUTO') AND s.owner_review_status <> 'RESOLVED'
           AND ($2::uuid IS NULL OR s.outlet_id = $2)
         ORDER BY s.closed_at DESC LIMIT 50`,
       [actor.businessId, outletId],
@@ -304,21 +309,25 @@ export class OwnerService {
       const sys = n(v.expected);
       const act = n(v.actual);
       const diff = n(v.total_variance);
+      const auto = v.close_type === 'AUTO';
       return {
         id: `var-${v.id}`,
         type: 'cash_variance' as const,
-        title: 'Selisih saat tutup shift',
-        description: `${v.cashier_name} menutup shift dengan selisih ${diff < 0 ? 'kurang' : 'lebih'} ${rp(diff)}. ${v.detail ?? ''}`.trim(),
+        closeType: v.close_type,
+        title: auto ? 'Kasir lupa menutup shift' : 'Selisih saat tutup shift',
+        description: auto
+          ? `${v.cashier_name} tidak menutup shift. Sistem menutupnya otomatis pada ${v.closed_at ? fmtDateTimeShort(v.closed_at) : '-'} tanpa hitung kas fisik; saldo laci tercatat menurut sistem. Hitung kas laci dan tinjau.`
+          : `${v.cashier_name} menutup shift dengan selisih ${diff < 0 ? 'kurang' : 'lebih'} ${rp(diff)}. ${v.detail ?? ''}`.trim(),
         cashierName: v.cashier_name,
         cashierCode: v.username,
         outletId: v.outlet_id,
         outletName: v.outlet_name,
-        severity: Math.abs(diff) >= 100_000 ? ('high' as const) : Math.abs(diff) >= 20_000 ? ('medium' as const) : ('low' as const),
+        severity: auto ? ('high' as const) : Math.abs(diff) >= 100_000 ? ('high' as const) : Math.abs(diff) >= 20_000 ? ('medium' as const) : ('low' as const),
         status: v.review === 'NOT_REVIEWED' ? ('pending' as const) : ('investigated' as const),
         submittedAt: v.closed_at ? fmtDateTimeShort(v.closed_at) : '-',
         shiftName: `Shift ${shiftLabel(v.opened_at)}`,
         amount: diff, variance: diff, systemCash: sys, actualCash: act,
-        reason: v.review_note ?? v.detail ?? undefined,
+        reason: v.review_note ?? v.detail ?? (auto ? 'Shift ditutup otomatis oleh sistem' : undefined),
         targetNavigation: 'reports' as const,
         contextPayload: { targetTab: 'shifts', statusFilter: 'discrepancy', shiftId: v.id },
       };
@@ -326,7 +335,7 @@ export class OwnerService {
 
     const attentionItems = [
       ...actionItems.filter((a) => a.status === 'pending').map((a) => ({
-        id: `att-${a.id}`, type: 'reconciliation' as const, title: `Selisih ${rp(a.variance)} (${a.variance < 0 ? 'kurang' : 'lebih'})`,
+        id: `att-${a.id}`, type: 'reconciliation' as const, title: a.closeType === 'AUTO' ? a.title : `Selisih ${rp(a.variance)} (${a.variance < 0 ? 'kurang' : 'lebih'})`,
         description: a.description, outletId: a.outletId, outletName: a.outletName, amount: a.variance,
         severity: a.severity, actionLabel: 'Tinjau selisih', resolved: false, timestamp: a.submittedAt,
       })),

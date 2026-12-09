@@ -4,6 +4,7 @@ import { Roles } from '../auth/auth.decorators.js';
 import type { AuthedRequest } from '../auth/auth.guard.js';
 import type { Actor } from '../settings/services.service.js';
 import { type CloseShiftDto, type CreateTransactionDto, closeShiftSchema, createTransactionSchema } from './operations.schemas.js';
+import { ScheduleService } from '../schedule/schedule.service.js';
 import { ShiftsService } from './shifts.service.js';
 import { TransactionsService } from './transactions.service.js';
 
@@ -19,7 +20,13 @@ export class OperationsController {
   constructor(
     @Inject(ShiftsService) private readonly shifts: ShiftsService,
     @Inject(TransactionsService) private readonly transactions: TransactionsService,
+    @Inject(ScheduleService) private readonly schedule: ScheduleService,
   ) {}
+
+  @Get('schedule')
+  mySchedule(@Req() req: Request) {
+    return this.schedule.mySchedule(actorOf(req).userId);
+  }
 
   @Get('shift')
   currentShift(@Req() req: Request) {

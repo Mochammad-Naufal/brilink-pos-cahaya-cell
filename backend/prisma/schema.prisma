@@ -63,6 +63,16 @@ enum ShiftStatus {
   CLOSED
 }
 
+enum AssignmentSource {
+  SCHEDULE
+  AD_HOC
+}
+
+enum ShiftCloseType {
+  MANUAL
+  AUTO
+}
+
 enum OwnerReviewStatus {
   NOT_REVIEWED
   REVIEWED
@@ -121,6 +131,9 @@ model Business {
   operationalAccounts OperationalAccount[]
   serviceTypes       ServiceType[]
   shifts             Shift[]
+  shiftTemplates     ShiftTemplate[]
+  shiftAssignments   ShiftAssignment[]
+  attendances        Attendance[]
   transactions       Transaction[]
   journalEntries     JournalEntry[]
   ledgerEntries      LedgerEntry[]
@@ -148,6 +161,9 @@ model Outlet {
   operationalAccounts OperationalAccount[]
   shifts              Shift[]
   transactions        Transaction[]
+  shiftTemplates      ShiftTemplate[]
+  shiftAssignments    ShiftAssignment[]
+  attendances         Attendance[]
   journalEntries      JournalEntry[]
   accountTransfers    AccountTransfer[]
 
@@ -185,6 +201,10 @@ model User {
   drawerAccount            OperationalAccount?
   shiftsAsCashier          Shift[]             @relation("ShiftCashier")
   shiftsReviewed           Shift[]             @relation("ShiftReviewer")
+  assignmentsAsCashier     ShiftAssignment[]   @relation("AssignmentCashier")
+  assignmentsCreated       ShiftAssignment[]   @relation("AssignmentCreator")
+  assignmentsCancelled     ShiftAssignment[]   @relation("AssignmentCanceller")
+  attendances              Attendance[]        @relation("AttendanceCashier")
   transactionsAsCashier    Transaction[]       @relation("TransactionCashier")
   transactionsReversed     Transaction[]       @relation("TransactionReverser")
   journalEntriesCreated    JournalEntry[]
@@ -410,9 +430,15 @@ model Shift {
   reviewedByUserId    String?           @map("reviewed_by_user_id") @db.Uuid
   reviewedAt          DateTime?         @map("reviewed_at") @db.Timestamptz(6)
   ownerReviewNote     String?           @map("owner_review_note")
+  /// Penugasan yang dipakai membuka shift (null untuk shift sebelum Tahap 6).
+  assignmentId        String?           @map("assignment_id") @db.Uuid
+  /// AUTO = ditutup sistem karena kasir lupa menutup (lewat 8 jam dari jam selesai jadwal); tanpa hitung kas.
+  closeType           ShiftCloseType    @default(MANUAL) @map("close_type")
   createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  assignment    ShiftAssignment?   @relation(fields: [assignmentId], references: [id])
+  attendance    Attendance?
   business      Business           @relation(fields: [businessId], references: [id])
   outlet        Outlet             @relation(fields: [outletId], references: [id])
   cashier       User               @relation("ShiftCashier", fields: [cashierUserId], references: [id])
@@ -592,4 +618,79 @@ model AuditLog {
   @@index([businessId, createdAt])
   @@index([entityType, entityId])
   @@map("audit_logs")
+}
+
+
+// ───────────────────── Jadwal & absensi (Tahap 6) ─────────────────────
+// Catatan: CHECK, indeks unik parsial, dan EXCLUDE (anti tumpang tindih) hanya ada di SQL migrasi.
+
+model ShiftTemplate {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId String   @map("business_id") @db.Uuid
+  outletId   String   @map("outlet_id") @db.Uuid
+  name       String
+  startTime  DateTime @map("start_time") @db.Time(0)
+  /// end_time <= start_time berarti shift melewati tengah malam.
+  endTime    DateTime @map("end_time") @db.Time(0)
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  business    Business          @relation(fields: [businessId], references: [id])
+  outlet      Outlet            @relation(fields: [outletId], references: [id])
+  assignments ShiftAssignment[]
+
+  @@map("shift_templates")
+}
+
+model ShiftAssignment {
+  id                String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId        String           @map("business_id") @db.Uuid
+  outletId          String           @map("outlet_id") @db.Uuid
+  cashierUserId     String           @map("cashier_user_id") @db.Uuid
+  templateId        String?          @map("template_id") @db.Uuid
+  name              String
+  workDate          DateTime         @map("work_date") @db.Date
+  startAt           DateTime         @map("start_at") @db.Timestamptz(6)
+  endAt             DateTime         @map("end_at") @db.Timestamptz(6)
+  source            AssignmentSource @default(SCHEDULE)
+  note              String?
+  createdByUserId   String           @map("created_by_user_id") @db.Uuid
+  cancelledAt       DateTime?        @map("cancelled_at") @db.Timestamptz(6)
+  cancelledByUserId String?          @map("cancelled_by_user_id") @db.Uuid
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business    Business       @relation(fields: [businessId], references: [id])
+  outlet      Outlet         @relation(fields: [outletId], references: [id])
+  cashier     User           @relation("AssignmentCashier", fields: [cashierUserId], references: [id])
+  template    ShiftTemplate? @relation(fields: [templateId], references: [id])
+  createdBy   User           @relation("AssignmentCreator", fields: [createdByUserId], references: [id])
+  cancelledBy User?          @relation("AssignmentCanceller", fields: [cancelledByUserId], references: [id])
+  shifts      Shift[]
+  attendance  Attendance?
+
+  @@index([outletId, startAt])
+  @@index([cashierUserId, startAt])
+  @@map("shift_assignments")
+}
+
+model Attendance {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId    String   @map("business_id") @db.Uuid
+  outletId      String   @map("outlet_id") @db.Uuid
+  cashierUserId String   @map("cashier_user_id") @db.Uuid
+  assignmentId  String   @unique @map("assignment_id") @db.Uuid
+  shiftId       String   @unique @map("shift_id") @db.Uuid
+  checkedInAt   DateTime @map("checked_in_at") @db.Timestamptz(6)
+  lateMinutes   Int      @default(0) @map("late_minutes")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business   Business        @relation(fields: [businessId], references: [id])
+  outlet     Outlet          @relation(fields: [outletId], references: [id])
+  cashier    User            @relation("AttendanceCashier", fields: [cashierUserId], references: [id])
+  assignment ShiftAssignment @relation(fields: [assignmentId], references: [id])
+  shift      Shift           @relation(fields: [shiftId], references: [id])
+
+  @@index([outletId, checkedInAt])
+  @@map("attendances")
 }

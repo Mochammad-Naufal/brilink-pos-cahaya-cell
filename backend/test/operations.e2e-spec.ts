@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkIntegrity } from '../scripts/check-integrity.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
+import { grantNow } from './helpers/schedule.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const PASSWORD = 'PasswordUji-12345';
@@ -46,9 +47,11 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
     const id = res.body.cashier.id as string;
     await pool.query(`UPDATE users SET password_hash = $2, must_change_password = false WHERE id = $1`, [id, await bcrypt.hash(PASSWORD, 4)]);
     const drawerId = (await pool.query(`SELECT id FROM operational_accounts WHERE cashier_user_id = $1`, [id])).rows[0].id as string;
+    await grantNow(pool, id);
     const token = await loginAs(username);
     const c = {
       id, drawerId, token,
+      grant: () => grantNow(pool, id),
       open: () => request(http()).post('/api/v1/cashier/shift/open').set(as(token)),
       shift: () => request(http()).get('/api/v1/cashier/shift').set(as(token)),
       preview: () => request(http()).get('/api/v1/cashier/shift/closing-preview').set(as(token)),
@@ -326,6 +329,7 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
       expect((await pool.query(`SELECT 1 FROM journal_entries WHERE source_type = 'SHIFT_VARIANCE' AND source_id = $1`, [res.body.shiftId])).rowCount).toBe(0);
       expect((await c.trx(transfer(bank)).expect(409)).body.code).toBe('NO_OPEN_SHIFT');
       expect((await c.close([{ accountId: c.drawerId, actualBalance: 1 }]).expect(409)).body.code).toBe('NO_OPEN_SHIFT');
+      await c.grant(); // satu jadwal hanya bisa dipakai membuka satu shift
       expect((await c.open().expect(201)).body.shift.openingCash).toBe(605_000);
     });
 
@@ -366,6 +370,7 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
         { e: 605_000, a: 595_000, v: -10_000, note: 'salah kembalian' },
         { e: 900_000, a: 902_500, v: 2_500, note: 'fee transfer belum tercatat' },
       ]);
+      await c.grant();
       expect((await c.open().expect(201)).body.shift.openingCash).toBe(595_000); // saldo awal = saldo aktual
       expect(await checkIntegrity(pool)).toEqual([]);
     });
