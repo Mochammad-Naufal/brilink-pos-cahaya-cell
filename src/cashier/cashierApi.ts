@@ -1,0 +1,48 @@
+import { apiJson } from '../auth/api.ts';
+import type { FeeTier, FundFlow } from '../settings/settingsApi.ts';
+
+export interface ShiftState {
+  shift: { id: string; openedAt: string; openingCash: number } | null;
+  drawer: { id: string; name: string; balance: number };
+  summary: { transactionCount: number; totalPrincipal: number; totalFee: number; specialFeeCount: number } | null;
+}
+export interface CashierOptions {
+  services: { id: string; name: string; fundFlow: FundFlow; feeFollowsPrincipalAccount: boolean; tiers: FeeTier[] }[];
+  accounts: { id: string; name: string; category: string; institutionName: string | null }[];
+  cashSources: { source: 'OWN_DRAWER' | 'MAIN_CASH'; accountId: string; name: string; balance: number }[];
+}
+export interface TransactionView {
+  id: string; code: string; serviceName: string; principalAmount: number; actualFee: number; standardFee: number;
+  isSpecialFee: boolean; specialFeeNote: string | null; feePaymentMethod: 'CASH' | 'TRANSFER' | null;
+  principalAccountName: string; customerName: string | null; refNumber: string | null;
+  status: 'POSTED' | 'REVERSED'; occurredAt: string;
+}
+export interface CreateTransactionBody {
+  idempotencyKey: string; serviceId: string; principalAccountId: string; principalAmount: number;
+  cashSource: 'OWN_DRAWER' | 'MAIN_CASH'; feeMode: 'STANDARD' | 'SPECIAL';
+  specialFee?: number; specialFeeNote?: string; feePaymentMethod?: 'CASH' | 'TRANSFER'; feeAccountId?: string;
+  refNumber?: string; customerName?: string; notes?: string;
+}
+export interface ClosingLine { accountId: string; name: string; category: string; expectedBalance: number }
+export interface CloseResult {
+  shiftId: string; hasVariance: boolean;
+  closings: { accountId: string; name: string; expectedBalance: number; actualBalance: number; variance: number; note: string | null }[];
+}
+
+export const cashierApi = {
+  shift: () => apiJson<ShiftState>('/cashier/shift'),
+  openShift: () => apiJson<ShiftState>('/cashier/shift/open', { method: 'POST' }),
+  options: () => apiJson<CashierOptions>('/cashier/options'),
+  create: (b: CreateTransactionBody) =>
+    apiJson<{ transaction: TransactionView; duplicate: boolean; warnings: string[] }>('/cashier/transactions', { method: 'POST', body: b }),
+  mine: () => apiJson<TransactionView[]>('/cashier/transactions'),
+  closingPreview: () => apiJson<{ shiftId: string; accounts: ClosingLine[] }>('/cashier/shift/closing-preview'),
+  close: (closings: { accountId: string; actualBalance: number; note?: string }[]) =>
+    apiJson<CloseResult>('/cashier/shift/close', { method: 'POST', body: { closings } }),
+};
+
+/** Fee standar menurut jenjang (hanya untuk tampilan; angka resmi dihitung server). */
+export function standardFeeFor(tiers: FeeTier[], amount: number): number | null {
+  const t = tiers.find((x) => x.minAmount <= amount && (x.maxAmount === null || x.maxAmount >= amount));
+  return t ? t.feeAmount : null;
+}

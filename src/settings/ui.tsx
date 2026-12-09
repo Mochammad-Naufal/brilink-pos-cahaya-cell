@@ -44,7 +44,7 @@ export function MoneyInput({ value, onChange, disabled, placeholder }: { value: 
 }
 
 /** Memuat data dari API dan menyediakan reload. */
-export function useLoad<T>(fn: () => Promise<T>) {
+export function useLoad<T>(fn: () => Promise<T>, refreshKey = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const reload = useCallback(async () => {
@@ -56,6 +56,6 @@ export function useLoad<T>(fn: () => Promise<T>) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { void reload(); }, [reload, refreshKey]);
   return { data, error, reload };
 }

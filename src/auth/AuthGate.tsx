@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useAuth } from './AuthContext.tsx';
 import { LoginPage } from './LoginPage.tsx';
 import { ChangePasswordPage } from './ChangePasswordPage.tsx';
-import { CashierPlaceholder } from './CashierPlaceholder.tsx';
+import { CashierApp } from '../cashier/CashierApp.tsx';
 
 /** Menentukan layar yang boleh dilihat: login -> ganti password -> layar sesuai peran. */
 export function AuthGate({ owner }: { owner: ReactNode }) {
@@ -12,5 +12,5 @@ export function AuthGate({ owner }: { owner: ReactNode }) {
   }
   if (status === 'anonymous' || !user) return <LoginPage />;
   if (user.mustChangePassword) return <ChangePasswordPage />;
-  return user.role === 'OWNER' ? <>{owner}</> : <CashierPlaceholder />;
+  return user.role === 'OWNER' ? <>{owner}</> : <CashierApp />;
 }
