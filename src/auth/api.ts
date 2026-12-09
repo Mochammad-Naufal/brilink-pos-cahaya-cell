@@ -130,3 +130,8 @@ export async function apiFetch(
 export async function fetchMe(): Promise<AuthUser> {
   return parse<{ user: AuthUser }>(await apiFetch('/auth/me')).then((d) => d.user);
 }
+
+/** Panggilan JSON terautentikasi; melempar ApiError (dengan pesan Indonesia dari server) bila gagal. */
+export async function apiJson<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  return parse<T>(await apiFetch(path, opts));
+}

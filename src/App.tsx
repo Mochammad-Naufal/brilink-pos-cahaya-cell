@@ -56,6 +56,7 @@ import { AttentionActionModal } from './components/AttentionActionModal';
 import { QuickActionModal } from './components/QuickActionModal';
 import { CustomDateRangeModal } from './components/CustomDateRangeModal';
 import { useAuth } from './auth/AuthContext.tsx';
+import { SettingsView } from './settings/SettingsView.tsx';
 
 export default function App() {
   const { user, signOut } = useAuth();
@@ -481,7 +482,7 @@ export default function App() {
               {/* Greeting / Page Title */}
               {activeNav !== 'analytics' && (
                 <h1 className="text-base sm:text-xl lg:text-2xl font-extrabold text-[#001E36] tracking-tight truncate pl-0.5 sm:pl-2">
-                  {activeNav === 'reports' ? 'Laporan Kas' : activeNav === 'cashiers' ? 'Manajemen Kasir' : activeNav === 'transactions' ? 'Daftar Transaksi' : `Selamat Pagi, ${firstName}!`}
+                  {activeNav === 'reports' ? 'Laporan Kas' : activeNav === 'cashiers' ? 'Manajemen Kasir' : activeNav === 'transactions' ? 'Daftar Transaksi' : activeNav === 'settings' ? 'Pengaturan' : `Selamat Pagi, ${firstName}!`}
                 </h1>
               )}
             </div>
@@ -591,7 +592,9 @@ export default function App() {
 
           {/* Main Dashboard Canvas */}
           <main className="flex-1 min-w-0 max-w-full space-y-5 sm:space-y-6">
-            {activeNav === 'reports' ? (
+            {activeNav === 'settings' ? (
+              <SettingsView />
+            ) : activeNav === 'reports' ? (
               <CashReportView
                 selectedOutletId={selectedOutletId}
                 selectedPeriod={selectedPeriod}

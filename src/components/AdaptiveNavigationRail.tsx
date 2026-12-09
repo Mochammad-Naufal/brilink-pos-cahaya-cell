@@ -116,7 +116,6 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
           id: 'settings',
           label: 'Pengaturan',
           icon: <Settings className="w-5 h-5 stroke-[2.2]" />,
-          badge: 'Segera',
         },
       ],
     },
@@ -219,7 +218,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
   // Handle item click
   const handleItemClick = (id: string) => {
     // Items with 'Segera' badge are upcoming features
-    const comingSoonIds = ['finance', 'activity', 'settings'];
+    const comingSoonIds = ['finance', 'activity'];
     if (comingSoonIds.includes(id)) {
       alert(`Fitur "${navGroups.flatMap(g => g.items).find(i => i.id === id)?.label}" akan tersedia pada pembaruan berikutnya.`);
     } else if (id === 'logout') {
