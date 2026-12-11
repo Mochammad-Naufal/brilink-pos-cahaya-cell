@@ -15,7 +15,7 @@ export interface CashierOverview {
   next: { name: string; startAt: string; endAt: string } | null;
   todayStatus: TodayStatus; todayDayOff: DayOffKind | null;
   lastShift: { openedAt: string; closedAt: string | null; status: 'OPEN' | 'CLOSED'; closeType: 'MANUAL' | 'AUTO' } | null;
-  pendingReview: number; transactionCount: number;
+  pendingReview: number; transactionCount: number; photo: string | null;
 }
 export const KIND_LABEL: Record<DayOffKind, string> = { LIBUR: 'Libur', CUTI: 'Cuti', SAKIT: 'Sakit', IZIN: 'Izin' };
 export interface AttendanceSummary { cashierUserId: string; cashierName: string; scheduled: number; present: number; late: number; absent: number; totalLateMinutes: number }
@@ -25,6 +25,8 @@ export const scheduleApi = {
   createTemplate: (b: { name: string; startTime: string; endTime: string }) => apiJson<ShiftTemplate>('/owner/shift-templates', { method: 'POST', body: b }),
   updateTemplate: (id: string, b: Partial<{ name: string; startTime: string; endTime: string; isActive: boolean }>) =>
     apiJson<ShiftTemplate>(`/owner/shift-templates/${id}`, { method: 'PATCH', body: b }),
+  setPhoto: (cashierId: string, image: string) => apiJson<{ id: string }>(`/owner/cashiers/${cashierId}/photo`, { method: 'PUT', body: { image } }),
+  deletePhoto: (cashierId: string) => apiJson<{ id: string }>(`/owner/cashiers/${cashierId}/photo`, { method: 'DELETE' }),
   cashiersOverview: () => apiJson<{ today: string; cashiers: CashierOverview[] }>('/owner/cashiers-overview'),
   schedule: (from: string, to: string, cashierUserId?: string) =>
     apiJson<{ assignments: Assignment[] }>(`/owner/schedule?from=${from}&to=${to}${cashierUserId ? `&cashierUserId=${cashierUserId}` : ''}`),

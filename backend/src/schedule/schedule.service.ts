@@ -5,6 +5,8 @@ import { DatabaseService, type Queryable } from '../database/database.service.js
 import { fmtDateTimeShort } from '../owner/owner.dates.js';
 import type { Actor } from '../settings/services.service.js';
 import { EARLY_TOLERANCE_MINUTES } from './schedule.constants.js';
+import { imageInfo } from './image-info.js';
+import { PHOTO_MAX_BYTES } from './schedule.schemas.js';
 import type { AdHocDto, CreateAssignmentsDto, CreateDayOffsDto, CreateTemplateDto, ScheduleRange, UpdateTemplateDto } from './schedule.schemas.js';
 
 export type AssignmentStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'WAITING' | 'UPCOMING';
@@ -313,6 +315,51 @@ export class ScheduleService {
     });
   }
 
+  // ── Foto profil kasir (Owner) ──────────────────────────────────────────
+
+  private async photoTarget(db: Queryable, actor: Actor, id: string) {
+    assertUuid(id, 'Kasir');
+    const { rows } = await db.query<{ id: string; full_name: string }>(
+      `SELECT id, full_name FROM users WHERE id = $1 AND business_id = $2 AND role = 'CASHIER'`, [id, actor.businessId],
+    );
+    if (!rows[0]) throw appError(404, 'NOT_FOUND', 'Kasir tidak ditemukan');
+    return rows[0];
+  }
+
+  /** Menyimpan foto (data URL base64). Jenis dan ukuran dibaca dari byte gambar, bukan dari yang diklaim klien. */
+  async setCashierPhoto(actor: Actor, id: string, dataUrl: string) {
+    const [header, b64] = [dataUrl.slice(0, dataUrl.indexOf(',')), dataUrl.slice(dataUrl.indexOf(',') + 1)];
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.length === 0 || buf.length > PHOTO_MAX_BYTES) throw appError(400, 'PHOTO_TOO_LARGE', `Foto maksimal ${PHOTO_MAX_BYTES / 1024} KB setelah dikecilkan.`);
+    const info = imageInfo(buf);
+    if (!info || !header.includes(info.mime)) throw appError(400, 'PHOTO_INVALID', 'Isi file bukan gambar PNG, JPEG, atau WebP yang valid.');
+    if (info.width < 64 || info.height < 64 || info.width > 512 || info.height > 512) throw appError(400, 'PHOTO_DIMENSION', 'Ukuran foto harus antara 64 dan 512 piksel.');
+    return this.db.transaction(async (tx) => {
+      const c = await this.photoTarget(tx, actor, id);
+      await tx.query(
+        `INSERT INTO user_photos (user_id, content_type, data, updated_by_user_id) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id) DO UPDATE SET content_type = EXCLUDED.content_type, data = EXCLUDED.data, updated_at = now(), updated_by_user_id = EXCLUDED.updated_by_user_id`,
+        [id, info.mime, buf, actor.userId],
+      );
+      await writeAudit(tx, {
+        ...actor, actorUserId: actor.userId, action: 'cashier.photo_set', entityType: 'user', entityId: id,
+        newValues: { cashierName: c.full_name, bytes: buf.length, width: info.width, height: info.height, mime: info.mime },
+      });
+      return { id };
+    });
+  }
+
+  async deleteCashierPhoto(actor: Actor, id: string) {
+    return this.db.transaction(async (tx) => {
+      const c = await this.photoTarget(tx, actor, id);
+      const del = await tx.query(`DELETE FROM user_photos WHERE user_id = $1`, [id]);
+      if (del.rowCount) {
+        await writeAudit(tx, { ...actor, actorUserId: actor.userId, action: 'cashier.photo_delete', entityType: 'user', entityId: id, oldValues: { cashierName: c.full_name } });
+      }
+      return { id };
+    });
+  }
+
   /** Ringkasan per kasir untuk tab Data Kasir: jadwal berikutnya, status hari ini, shift terakhir, selisih belum ditinjau, jumlah transaksi. */
   async cashiersOverview(actor: Actor) {
     const outletId = await this.outletOf(this.db, actor.businessId);
@@ -322,15 +369,17 @@ export class ScheduleService {
         id: string; username: string; full_name: string; phone: string | null; account_status: 'ACTIVE' | 'INACTIVE' | 'LOCKED'; created_at: Date;
         next_name: string | null; next_start: Date | null; next_end: Date | null;
         last_opened: Date | null; last_closed: Date | null; last_status: 'OPEN' | 'CLOSED' | null; last_close_type: 'MANUAL' | 'AUTO' | null;
-        pending_review: number; tx_count: number;
+        pending_review: number; tx_count: number; photo_type: string | null; photo_data: Buffer | null;
       }>(
         `SELECT u.id, u.username, u.full_name, u.phone, u.account_status, u.created_at,
                 nx.name next_name, nx.start_at next_start, nx.end_at next_end,
                 ls.opened_at last_opened, ls.closed_at last_closed, ls.status last_status, ls.close_type last_close_type,
                 (SELECT count(*)::int FROM shifts s WHERE s.cashier_user_id = u.id AND s.status = 'CLOSED'
                     AND (s.has_variance OR s.close_type = 'AUTO') AND s.owner_review_status <> 'RESOLVED') pending_review,
-                (SELECT count(*)::int FROM transactions t WHERE t.cashier_user_id = u.id AND t.status = 'POSTED') tx_count
+                (SELECT count(*)::int FROM transactions t WHERE t.cashier_user_id = u.id AND t.status = 'POSTED') tx_count,
+                ph.content_type photo_type, ph.data photo_data
            FROM users u
+           LEFT JOIN user_photos ph ON ph.user_id = u.id
            LEFT JOIN LATERAL (SELECT a.name, a.start_at, a.end_at FROM shift_assignments a
                                WHERE a.cashier_user_id = u.id AND a.cancelled_at IS NULL AND a.end_at > now() ORDER BY a.start_at LIMIT 1) nx ON true
            LEFT JOIN LATERAL (SELECT s.opened_at, s.closed_at, s.status, s.close_type FROM shifts s
@@ -360,6 +409,7 @@ export class ScheduleService {
           todayStatus: st ?? (off ? 'DAY_OFF' : 'NO_SCHEDULE'), todayDayOff: off ?? null,
           lastShift: c.last_opened ? { openedAt: c.last_opened, closedAt: c.last_closed, status: c.last_status, closeType: c.last_close_type } : null,
           pendingReview: c.pending_review, transactionCount: c.tx_count,
+          photo: c.photo_data && c.photo_type ? `data:${c.photo_type};base64,${c.photo_data.toString('base64')}` : null,
         };
       }),
     };

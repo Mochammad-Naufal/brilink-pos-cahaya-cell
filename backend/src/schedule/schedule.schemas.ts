@@ -46,3 +46,9 @@ export const scheduleRangeSchema = z
   .refine((v) => v.from <= v.to, { path: ['to'], message: 'Tanggal akhir tidak boleh sebelum tanggal awal' })
   .refine((v) => (Date.parse(v.to) - Date.parse(v.from)) / 86_400_000 <= 92, { path: ['to'], message: 'Rentang maksimal 93 hari' });
 export type ScheduleRange = z.infer<typeof scheduleRangeSchema>;
+
+export const PHOTO_MAX_BYTES = 60 * 1024;
+export const setPhotoSchema = z.strictObject({
+  image: z.string().max(90_000, 'Foto terlalu besar').regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'Format foto tidak didukung (PNG, JPEG, atau WebP)'),
+});
+export type SetPhotoDto = z.infer<typeof setPhotoSchema>;

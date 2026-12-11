@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react';
+import { Avatar } from './Avatar.tsx';
+import { PhotoCropper } from './PhotoCropper.tsx';
 import { Drawer } from '../schedule/Drawer.tsx';
 import { btnAccent, btnGhost, btnPrimary, rowHover, Spinner } from '../schedule/fx.tsx';
 import { hm, KIND_LABEL, scheduleApi, STATUS_CLS, type CashierOverview } from '../schedule/scheduleApi.ts';
@@ -26,7 +28,38 @@ function LastShift({ c }: { c: CashierOverview }) {
 }
 const Pending = ({ n }: { n: number }) => (n > 0 ? <span className="inline-block rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">{n}</span> : <span className="text-slate-400">—</span>);
 
-function AddCashierPanel({ onDone }: { onDone: (r: CashierWithPassword) => void }) {
+function PhotoButton({ c, size, onOpen }: { c: CashierOverview; size: number; onOpen: (c: CashierOverview) => void }) {
+  return (
+    <button type="button" onClick={() => onOpen(c)} aria-label={`Ubah foto ${c.fullName}`} title="Ubah foto"
+      className="group relative shrink-0 rounded-full transition duration-150 hover:scale-105 hover:shadow-md active:scale-95 motion-reduce:transition-none">
+      <Avatar name={c.fullName} photo={c.photo} size={size} />
+      <span aria-hidden className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#001E36] text-[9px] text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none">✎</span>
+    </button>
+  );
+}
+
+function PhotoPanel({ c, onClose }: { c: CashierOverview; onClose: (changed: boolean) => void }) {
+  const [image, setImage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true); setError(null);
+    try { await fn(); onClose(true); } catch (e) { setError(errorText(e)); setBusy(false); }
+  }
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3"><Avatar name={c.fullName} photo={c.photo} size={56} /><div><p className="font-bold text-[#001E36]">{c.fullName}</p><p className="text-[11px] text-slate-400">@{c.username}</p></div></div>
+      <PhotoCropper onChange={setImage} disabled={busy} />
+      <ErrorNote text={error} />
+      <button className={`${btnPrimary} w-full`} disabled={busy || !image} onClick={() => run(() => scheduleApi.setPhoto(c.id, image!))}>{busy && <Spinner />}{busy ? 'Menyimpan…' : 'Simpan foto'}</button>
+      {c.photo && <button className={`${btnGhost} w-full`} disabled={busy} onClick={() => { if (window.confirm(`Hapus foto ${c.fullName}?`)) void run(() => scheduleApi.deletePhoto(c.id)); }}>Hapus foto</button>}
+      <p className="text-[11px] text-slate-400">Foto dikecilkan menjadi 256×256 px dan hanya terlihat oleh Owner. Pastikan kasir setuju fotonya disimpan.</p>
+    </div>
+  );
+}
+
+function AddCashierPanel({ onDone }: { onDone: (r: CashierWithPassword, photoFailed: boolean) => void }) {
+  const [photo, setPhoto] = useState<string | null>(null);
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [phone, setPhone] = useState('');
@@ -37,7 +70,10 @@ function AddCashierPanel({ onDone }: { onDone: (r: CashierWithPassword) => void 
     e.preventDefault();
     setBusy(true); setError(null);
     try {
-      onDone(await settingsApi.createCashier({ fullName: fullName.trim(), username: username.trim().toLowerCase(), phone: phone.trim() || undefined, openingCash: Number(openingCash || 0) }));
+      const created = await settingsApi.createCashier({ fullName: fullName.trim(), username: username.trim().toLowerCase(), phone: phone.trim() || undefined, openingCash: Number(openingCash || 0) });
+      let photoFailed = false;
+      if (photo) { try { await scheduleApi.setPhoto(created.cashier.id, photo); } catch { photoFailed = true; } }
+      onDone(created, photoFailed);
     } catch (err) { setError(errorText(err)); } finally { setBusy(false); }
   }
   return (
@@ -49,13 +85,14 @@ function AddCashierPanel({ onDone }: { onDone: (r: CashierWithPassword) => void 
       </Field>
       <Field label="No. HP (opsional)"><input className={inputCls} value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" /></Field>
       <Field label="Kas awal di laci (Rp)" hint="Uang tunai yang disiapkan di laci kasir ini."><MoneyInput value={openingCash} onChange={setOpeningCash} placeholder="0" /></Field>
+      <Field label="Foto profil (opsional)"><PhotoCropper onChange={setPhoto} disabled={busy} /></Field>
       <ErrorNote text={error} />
       <button className={`${btnPrimary} w-full`} disabled={busy}>{busy && <Spinner />}{busy ? 'Menyimpan…' : 'Buat akun kasir'}</button>
     </form>
   );
 }
 
-function PasswordPanel({ result, onClose }: { result: CashierWithPassword; onClose: () => void }) {
+function PasswordPanel({ result, photoFailed, onClose }: { result: CashierWithPassword; photoFailed: boolean; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="space-y-4">
@@ -65,6 +102,7 @@ function PasswordPanel({ result, onClose }: { result: CashierWithPassword; onClo
         <code className="mt-3 block select-all break-all rounded-lg border border-amber-200 bg-white px-3 py-2 text-center text-lg font-bold tracking-wider">{result.temporaryPassword}</code>
         <button className={`${btnGhost} mt-3 w-full`} onClick={async () => { await navigator.clipboard?.writeText(result.temporaryPassword).catch(() => undefined); setCopied(true); }}>{copied ? 'Tersalin' : 'Salin password'}</button>
       </div>
+      {photoFailed && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">Akun dibuat, tetapi foto gagal diunggah. Atur lewat klik foto kasir di daftar.</p>}
       <button className={`${btnPrimary} w-full`} onClick={onClose}>Sudah saya catat</button>
     </div>
   );
@@ -73,7 +111,8 @@ function PasswordPanel({ result, onClose }: { result: CashierWithPassword; onClo
 export function CashierDataTab() {
   const [stamp, setStamp] = useState(0);
   const { data, error } = useLoad(() => scheduleApi.cashiersOverview(), stamp);
-  const [panel, setPanel] = useState<null | 'add' | CashierWithPassword>(null);
+  const [panel, setPanel] = useState<null | 'add' | { result: CashierWithPassword; photoFailed: boolean }>(null);
+  const [photoFor, setPhotoFor] = useState<CashierOverview | null>(null);
   const list = data?.cashiers ?? [];
   const closePanel = () => { setPanel(null); setStamp((n) => n + 1); };
 
@@ -98,7 +137,12 @@ export function CashierDataTab() {
               <tbody>
                 {list.map((c) => (
                   <tr key={c.id} className={`border-t border-slate-100 ${rowHover} ${c.accountStatus === 'INACTIVE' ? 'opacity-60' : ''}`}>
-                    <td className="px-4 py-2.5 font-bold text-[#001E36]">{c.fullName}<span className="block text-[11px] font-normal text-slate-400">@{c.username}</span></td>
+                    <td className="px-4 py-2.5">
+                      <div className="flex items-center gap-3">
+                        <PhotoButton c={c} size={36} onOpen={setPhotoFor} />
+                        <p className="font-bold text-[#001E36]">{c.fullName}<span className="block text-[11px] font-normal text-slate-400">@{c.username}</span></p>
+                      </div>
+                    </td>
                     <td className="px-2 py-2.5"><Badge tone={rank[c.accountStatus]}>{accountLabel[c.accountStatus]}</Badge></td>
                     <td className="px-2 py-2.5"><TodayBadge c={c} /></td>
                     <td className="px-2 py-2.5 text-xs text-slate-600">{nextText(c)}</td>
@@ -116,7 +160,10 @@ export function CashierDataTab() {
             {list.map((c) => (
               <Card key={c.id} className={`space-y-2 transition duration-150 hover:shadow-md motion-reduce:transition-none ${c.accountStatus === 'INACTIVE' ? 'opacity-60' : ''}`}>
                 <div className="flex items-start justify-between gap-2">
-                  <p className="font-bold text-[#001E36]">{c.fullName}<span className="block text-[11px] font-normal text-slate-400">@{c.username}</span></p>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <PhotoButton c={c} size={48} onOpen={setPhotoFor} />
+                    <p className="min-w-0 font-bold text-[#001E36]">{c.fullName}<span className="block truncate text-[11px] font-normal text-slate-400">@{c.username}</span></p>
+                  </div>
                   <div className="flex flex-col items-end gap-1"><Badge tone={rank[c.accountStatus]}>{accountLabel[c.accountStatus]}</Badge><TodayBadge c={c} /></div>
                 </div>
                 <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
@@ -132,8 +179,9 @@ export function CashierDataTab() {
         </>
       )}
 
-      {panel === 'add' && <Drawer title="Tambah kasir" onClose={() => setPanel(null)}><AddCashierPanel onDone={(r) => setPanel(r)} /></Drawer>}
-      {panel && panel !== 'add' && <Drawer title="Password sementara" onClose={closePanel}><PasswordPanel result={panel} onClose={closePanel} /></Drawer>}
+      {panel === 'add' && <Drawer title="Tambah kasir" onClose={() => setPanel(null)}><AddCashierPanel onDone={(result, photoFailed) => setPanel({ result, photoFailed })} /></Drawer>}
+      {photoFor && <Drawer title="Foto profil" onClose={() => setPhotoFor(null)}><PhotoPanel c={photoFor} onClose={(changed) => { setPhotoFor(null); if (changed) setStamp((n) => n + 1); }} /></Drawer>}
+      {panel && panel !== 'add' && <Drawer title="Password sementara" onClose={closePanel}><PasswordPanel result={panel.result} photoFailed={panel.photoFailed} onClose={closePanel} /></Drawer>}
     </div>
   );
 }

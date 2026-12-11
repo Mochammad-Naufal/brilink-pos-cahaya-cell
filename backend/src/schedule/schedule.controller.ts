@@ -1,12 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { Roles } from '../auth/auth.decorators.js';
 import type { AuthedRequest } from '../auth/auth.guard.js';
 import { appError } from '../common/app-error.js';
 import type { Actor } from '../settings/services.service.js';
 import {
-  type AdHocDto, type CreateAssignmentsDto, type CreateDayOffsDto, type CreateTemplateDto, type ScheduleRange, type UpdateTemplateDto,
-  adHocSchema, createAssignmentsSchema, createDayOffsSchema, createTemplateSchema, scheduleRangeSchema, updateTemplateSchema,
+  type AdHocDto, type CreateAssignmentsDto, type CreateDayOffsDto, type CreateTemplateDto, type ScheduleRange, type SetPhotoDto, type UpdateTemplateDto,
+  adHocSchema, createAssignmentsSchema, createDayOffsSchema, createTemplateSchema, scheduleRangeSchema, setPhotoSchema, updateTemplateSchema,
 } from './schedule.schemas.js';
 import { ScheduleService } from './schedule.service.js';
 
@@ -64,6 +64,16 @@ export class ScheduleController {
   @Get('cashiers-overview')
   cashiersOverview(@Req() req: Request) {
     return this.schedule.cashiersOverview(actorOf(req));
+  }
+
+  @Put('cashiers/:id/photo')
+  setPhoto(@Param('id') id: string, @Body({ schema: setPhotoSchema }) body: SetPhotoDto, @Req() req: Request) {
+    return this.schedule.setCashierPhoto(actorOf(req), id, body.image);
+  }
+  @Delete('cashiers/:id/photo')
+  @HttpCode(200)
+  deletePhoto(@Param('id') id: string, @Req() req: Request) {
+    return this.schedule.deleteCashierPhoto(actorOf(req), id);
   }
 
   @Get('day-offs')

@@ -12,6 +12,19 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { grantNow } from './helpers/schedule.js';
 
+import { deflateSync } from 'node:zlib';
+const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = (b: Buffer) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const chunk = (type: string, data: Buffer) => { const t = Buffer.from(type, 'latin1'); const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([t, data]))); return Buffer.concat([len, t, data, crc]); };
+/** PNG polos berukuran w x h (RGB), cukup untuk menguji pembacaan jenis dan dimensi. */
+const makePng = (w: number, h: number) => {
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.alloc((w * 3 + 1) * h, 0x7f); for (let y = 0; y < h; y++) raw[y * (w * 3 + 1)] = 0;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+};
+const dataUrl = (b: Buffer, mime = 'image/png') => `data:${mime};base64,${b.toString('base64')}`;
+
+
 const url = process.env.TEST_DATABASE_URL;
 const PASSWORD = 'PasswordUji-12345';
 const rand = () => randomBytes(4).toString('hex');
@@ -527,6 +540,54 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
     it('hanya Owner yang boleh melihat ringkasan kasir', async () => {
       const c = await newCashier();
       await request(http()).get('/api/v1/owner/cashiers-overview').set(as(c.token)).expect(403);
+    });
+  });
+
+  describe('foto profil kasir', () => {
+    const putPhoto = (id: string, image: string, token = owner) => request(http()).put(`/api/v1/owner/cashiers/${id}/photo`).set(as(token)).send({ image });
+    const code = (r: { body: { error?: { code?: string }; code?: string } }) => r.body.error?.code ?? r.body.code;
+
+    it('menyimpan foto PNG valid, tampil di ringkasan kasir, tercatat di audit, bisa diganti dan dihapus', async () => {
+      const c = await newCashier();
+      await putPhoto(c.id, dataUrl(makePng(128, 128))).expect(200);
+      const find = async () => (await ownerGet('cashiers-overview').expect(200)).body.cashiers.find((x: { id: string }) => x.id === c.id);
+      expect((await find()).photo).toMatch(/^data:image\/png;base64,/);
+      await putPhoto(c.id, dataUrl(makePng(96, 96))).expect(200);
+      expect((await pool.query(`SELECT count(*)::int n FROM user_photos WHERE user_id = $1`, [c.id])).rows[0].n).toBe(1);
+      expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action = 'cashier.photo_set' AND entity_id = $1`, [c.id])).rows[0].n).toBe(2);
+      await request(http()).delete(`/api/v1/owner/cashiers/${c.id}/photo`).set(as(owner)).expect(200);
+      expect((await find()).photo).toBeNull();
+      expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action = 'cashier.photo_delete' AND entity_id = $1`, [c.id])).rows[0].n).toBe(1);
+    });
+
+    it('menolak SVG, GIF, dan teks yang menyamar sebagai gambar (isi diperiksa, bukan klaim klien)', async () => {
+      const c = await newCashier();
+      await putPhoto(c.id, `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>').toString('base64')}`).expect(400);
+      const gif = await putPhoto(c.id, dataUrl(Buffer.from('GIF89a' + 'x'.repeat(200), 'latin1'), 'image/png')).expect(400);
+      expect(code(gif)).toBe('PHOTO_INVALID');
+      const fake = await putPhoto(c.id, dataUrl(Buffer.from('<script>alert(1)</script>'.repeat(10)), 'image/png')).expect(400);
+      expect(code(fake)).toBe('PHOTO_INVALID');
+      const lie = await putPhoto(c.id, dataUrl(makePng(128, 128), 'image/jpeg')).expect(400);
+      expect(code(lie)).toBe('PHOTO_INVALID');
+    });
+
+    it('menolak foto terlalu besar atau dimensinya di luar 64-512 piksel', async () => {
+      const c = await newCashier();
+      const tiny = await putPhoto(c.id, dataUrl(makePng(32, 32))).expect(400);
+      expect(code(tiny)).toBe('PHOTO_DIMENSION');
+      const huge = await putPhoto(c.id, dataUrl(makePng(600, 600))).expect(400);
+      expect(code(huge)).toBe('PHOTO_DIMENSION');
+      const big = await putPhoto(c.id, dataUrl(Buffer.concat([makePng(128, 128), Buffer.alloc(70 * 1024)]))).expect(400);
+      expect(JSON.stringify(big.body)).toMatch(/terlalu besar|PHOTO_TOO_LARGE/);
+      expect((await pool.query(`SELECT count(*)::int n FROM user_photos WHERE user_id = $1`, [c.id])).rows[0].n).toBe(0);
+    });
+
+    it('kasir tidak boleh mengubah foto; kasir tidak ditemukan 404; hapus foto yang tidak ada tidak membuat audit', async () => {
+      const a = await newCashier(); const b = await newCashier();
+      await putPhoto(a.id, dataUrl(makePng(128, 128)), b.token).expect(403);
+      await putPhoto(randomUUID(), dataUrl(makePng(128, 128))).expect(404);
+      await request(http()).delete(`/api/v1/owner/cashiers/${a.id}/photo`).set(as(owner)).expect(200);
+      expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action = 'cashier.photo_delete' AND entity_id = $1`, [a.id])).rows[0].n).toBe(0);
     });
   });
 

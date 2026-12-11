@@ -214,6 +214,8 @@ model User {
   assignmentsCreated       ShiftAssignment[]   @relation("AssignmentCreator")
   assignmentsCancelled     ShiftAssignment[]   @relation("AssignmentCanceller")
   dayOffsAsCashier         DayOff[]            @relation("DayOffCashier")
+  photo                    UserPhoto?          @relation("PhotoOwner")
+  photosUpdated            UserPhoto[]         @relation("PhotoUpdater")
   dayOffsCreated           DayOff[]            @relation("DayOffCreator")
   attendances              Attendance[]        @relation("AttendanceCashier")
   transactionsAsCashier    Transaction[]       @relation("TransactionCashier")
@@ -725,4 +727,17 @@ model DayOff {
   @@unique([cashierUserId, offDate])
   @@index([outletId, offDate])
   @@map("day_offs")
+}
+
+model UserPhoto {
+  userId          String   @id @map("user_id") @db.Uuid
+  contentType     String   @map("content_type")
+  data            Bytes
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  updatedByUserId String   @map("updated_by_user_id") @db.Uuid
+
+  user      User @relation("PhotoOwner", fields: [userId], references: [id], onDelete: Cascade)
+  updatedBy User @relation("PhotoUpdater", fields: [updatedByUserId], references: [id])
+
+  @@map("user_photos")
 }
