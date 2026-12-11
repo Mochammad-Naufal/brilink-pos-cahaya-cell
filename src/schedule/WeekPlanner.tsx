@@ -108,7 +108,7 @@ export function WeekPlanner() {
 
       {drawer === 'assign' && (
         <Drawer title="Atur jadwal kasir" onClose={() => setDrawer(null)}>
-          <AssignPanel cashiers={cashiers} templates={templates} days={days} today={today} onDone={(m) => { showNotice(m); setDrawer(null); refresh(); }} />
+          <AssignPanel cashiers={cashiers} templates={templates} startDay={weekStart} today={today} onDone={(m) => { showNotice(m); setDrawer(null); refresh(); }} />
         </Drawer>
       )}
       {drawer === 'templates' && (
