@@ -3,6 +3,7 @@ import { settingsApi } from '../settings/settingsApi.ts';
 import { Card, ErrorNote, errorText, Field, inputCls, useLoad } from '../settings/ui.tsx';
 import { AssignPanel } from './AssignPanel.tsx';
 import { Drawer } from './Drawer.tsx';
+import { AutoNotice, ErrorToast } from './Notice.tsx';
 import { btnAccent, btnGhost, btnPrimary, rowHover, Spinner } from './fx.tsx';
 import { TemplatesTab } from './TemplatesTab.tsx';
 import { addDays, rangeLabel, todayIso } from '../utils/dates.ts';
@@ -52,10 +53,11 @@ function AdHocPanel({ cashiers, onDone }: { cashiers: { id: string; fullName: st
   );
 }
 
-export function WeekPlanner({ templatesVersion }: { templatesVersion: number }) {
+export function WeekPlanner() {
   const [weekStart, setWeekStart] = useState(mondayOf(todayIso()));
   const [stamp, setStamp] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ id: number; text: string; ms: number } | null>(null);
+  const showNotice = (text: string, ms = 5000) => setNotice({ id: Date.now(), text, ms });
   const [error, setError] = useState<string | null>(null);
   const [showAdHoc, setShowAdHoc] = useState(false);
   const [drawer, setDrawer] = useState<null | 'assign' | 'templates'>(null);
@@ -64,7 +66,7 @@ export function WeekPlanner({ templatesVersion }: { templatesVersion: number }) 
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
   const today = todayIso();
 
-  const tpl = useLoad(() => scheduleApi.templates(), templatesVersion + tplStamp);
+  const tpl = useLoad(() => scheduleApi.templates(), tplStamp);
   const cashiersQ = useLoad(() => settingsApi.cashiers());
   const sched = useLoad(() => scheduleApi.schedule(weekStart, addDays(weekStart, 6)), Number(weekStart.replace(/-/g, '')) * 1000 + stamp);
   const refresh = () => setStamp((n) => n + 1);
@@ -106,7 +108,7 @@ export function WeekPlanner({ templatesVersion }: { templatesVersion: number }) 
 
       {drawer === 'assign' && (
         <Drawer title="Atur jadwal kasir" onClose={() => setDrawer(null)}>
-          <AssignPanel cashiers={cashiers} templates={templates} days={days} today={today} onDone={(m) => { setNotice(m); setDrawer(null); refresh(); }} />
+          <AssignPanel cashiers={cashiers} templates={templates} days={days} today={today} onDone={(m) => { showNotice(m); setDrawer(null); refresh(); }} />
         </Drawer>
       )}
       {drawer === 'templates' && (
@@ -115,12 +117,13 @@ export function WeekPlanner({ templatesVersion }: { templatesVersion: number }) 
         </Drawer>
       )}
 
-      {showAdHoc && <div className="fx-fade"><AdHocPanel cashiers={cashiers} onDone={(m) => { setNotice(m); setShowAdHoc(false); refresh(); }} /></div>}
-      {notice && <p role="status" className="fx-fade rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">{notice}</p>}
-      <ErrorNote text={error ?? sched.error ?? tpl.error ?? cashiersQ.error} />
+      {showAdHoc && <div className="fx-fade"><AdHocPanel cashiers={cashiers} onDone={(m) => { showNotice(m, 10000); setShowAdHoc(false); refresh(); }} /></div>}
+      {notice && <AutoNotice key={notice.id} text={notice.text} ms={notice.ms} onClose={() => setNotice(null)} />}
+      {error && <ErrorToast key={error} text={error} onClose={() => setError(null)} />}
+      <ErrorNote text={sched.error ?? tpl.error ?? cashiersQ.error} />
 
       {templates.length === 0 && tpl.data && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Belum ada template shift aktif. Buat dulu di tab "Template Shift" (mis. Shift 1 07:00–14:00).</p>
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Belum ada template shift aktif. Klik "Kelola Template Shift" di atas untuk membuat shift pertama (mis. Shift 1 07:00–14:00).</p>
       )}
 
       <Card className="!p-0 overflow-x-auto">

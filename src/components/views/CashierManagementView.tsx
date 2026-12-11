@@ -2656,7 +2656,7 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
         <div className="flex items-center gap-1.5 min-w-max">
           {[
             { id: 'cashiers', label: '1. Data Kasir', icon: Users, badge: cashiers.length },
-            { id: 'schedule', label: '2. Jadwal dan Shift', icon: CalendarRange },
+            { id: 'schedule', label: '2. Jadwal dan Absensi', icon: CalendarRange },
             { id: 'requests', label: '3. Permintaan Kasir', icon: UserCheck, badge: kpiData.pendingRequests, badgeColor: 'orange' },
             { id: 'closing', label: '4. Penutupan dan Selisih Kas', icon: ShieldAlert, badge: kpiData.pendingReviewCases, badgeColor: 'rose' },
           ].map((tab) => {

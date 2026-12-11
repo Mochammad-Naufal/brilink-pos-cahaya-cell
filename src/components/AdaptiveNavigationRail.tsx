@@ -11,7 +11,6 @@ import {
   Landmark,
   History,
   TrendingUp,
-  CalendarClock,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -85,11 +84,6 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
           id: 'cashiers',
           label: 'Manajemen Kasir',
           icon: <Users className="w-5 h-5 stroke-[2.2]" />,
-        },
-        {
-          id: 'schedule',
-          label: 'Jadwal & Absensi',
-          icon: <CalendarClock className="w-5 h-5 stroke-[2.2]" />,
         },
       ],
     },
