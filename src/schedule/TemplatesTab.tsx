@@ -67,11 +67,11 @@ export function TemplatesTab({ onChanged, compact = false }: { onChanged: () => 
     <div className="space-y-4">
       <Card>
         <h2 className="text-sm font-extrabold text-[#001E36]">Daftar Shift</h2>
-        <p className="mt-1 text-xs text-slate-500">Jam kerja yang dipakai saat menjadwalkan kasir. Mengubah template tidak mengubah jadwal yang sudah dibuat. Jam selesai lebih kecil dari jam mulai berarti shift melewati tengah malam.</p>
+        <p className="mt-1 text-xs text-slate-500">Jam kerja yang dipakai saat menjadwalkan kasir. Mengubah shift tidak mengubah jadwal yang sudah dibuat. Jam selesai lebih kecil dari jam mulai berarti shift melewati tengah malam.</p>
         <ErrorNote text={error} />
         <div className="mt-3">
           {!data && !error && <p className="text-sm text-slate-500">Memuat…</p>}
-          {data?.length === 0 && <p className="text-sm text-slate-500">Belum ada template. Buat dulu di bawah, misalnya Shift 1 07:00–14:00.</p>}
+          {data?.length === 0 && <p className="text-sm text-slate-500">Belum ada shift. Buat dulu di bawah, misalnya Shift 1 07:00–14:00.</p>}
           {data?.map((t) => <TemplateRow key={`${t.id}-${t.name}-${t.startTime}-${t.endTime}-${t.isActive}`} t={t} onChanged={changed} compact={compact} />)}
         </div>
       </Card>
