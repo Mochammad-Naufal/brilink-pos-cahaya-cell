@@ -110,7 +110,7 @@ export function WeekPlanner() {
         <div className="flex flex-wrap gap-2">
           <button className={btnAccent} disabled={templates.length === 0 || cashiers.length === 0} onClick={() => setDrawer('assign')}>Atur Jadwal</button>
           <button className={btnPrimary} onClick={() => setShowAdHoc((v) => !v)}>{showAdHoc ? 'Tutup izin dadakan' : 'Izin dadakan'}</button>
-          <button className={btnGhost} onClick={() => setDrawer('templates')}>Kelola Template Shift</button>
+          <button className={btnGhost} onClick={() => setDrawer('templates')}>Kelola Shift</button>
         </div>
       </Card>
 
@@ -120,7 +120,7 @@ export function WeekPlanner() {
         </Drawer>
       )}
       {drawer === 'templates' && (
-        <Drawer title="Template shift" onClose={() => setDrawer(null)}>
+        <Drawer title="Kelola shift" onClose={() => setDrawer(null)}>
           <TemplatesTab compact onChanged={() => setTplStamp((n) => n + 1)} />
         </Drawer>
       )}
@@ -131,7 +131,7 @@ export function WeekPlanner() {
       <ErrorNote text={sched.error ?? tpl.error ?? cashiersQ.error ?? offQ.error} />
 
       {templates.length === 0 && tpl.data && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Belum ada template shift aktif. Klik "Kelola Template Shift" di atas untuk membuat shift pertama (mis. Shift 1 07:00–14:00).</p>
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Belum ada shift aktif. Klik "Kelola Shift" di atas untuk membuat shift pertama (mis. Shift 1 07:00–14:00).</p>
       )}
 
       <Card className="!p-0 overflow-x-auto">
