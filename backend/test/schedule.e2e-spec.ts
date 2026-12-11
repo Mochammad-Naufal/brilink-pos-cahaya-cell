@@ -414,6 +414,100 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
     });
   });
 
+  describe('hari libur (day off)', () => {
+    const ownerDelete = (path: string) => request(http()).delete(`/api/v1/owner/${path}`).set(as(owner));
+    const offBody = (cashierUserId: string, dates: string[], extra: object = {}) => ({ cashierUserId, dates, ...extra });
+
+    it('menandai libur beberapa tanggal, tampil di daftar dan rekap, tercatat di audit', async () => {
+      const c = await newCashier();
+      const res = await ownerPost('day-offs', offBody(c.id, ['2031-05-10', '2031-05-11'], { kind: 'CUTI', note: 'Acara keluarga' })).expect(201);
+      expect(res.body.created).toBe(2);
+      const list = (await ownerGet(`day-offs?${range('2031-05-01', '2031-05-31')}&cashierUserId=${c.id}`).expect(200)).body;
+      expect(list.dayOffs.map((d: { date: string; kind: string; note: string }) => [d.date, d.kind, d.note])).toEqual([
+        ['2031-05-10', 'CUTI', 'Acara keluarga'], ['2031-05-11', 'CUTI', 'Acara keluarga'],
+      ]);
+      const rekap = (await ownerGet(`attendance?${range('2031-05-01', '2031-05-31')}`).expect(200)).body;
+      expect(rekap.dayOffs.filter((d: { cashierUserId: string }) => d.cashierUserId === c.id)).toHaveLength(2);
+      const audit = await pool.query(`SELECT 1 FROM audit_logs WHERE action = 'day_off.create' AND new_values->>'cashierName' = $1`, [`Kasir ${(await pool.query(`SELECT username FROM users WHERE id = $1`, [c.id])).rows[0].username}`]);
+      expect(audit.rowCount).toBe(1);
+    });
+
+    it('jenis bawaan LIBUR; jenis tidak dikenal dan tanggal tidak valid ditolak', async () => {
+      const c = await newCashier();
+      await ownerPost('day-offs', offBody(c.id, ['2031-06-01'])).expect(201);
+      const l = (await ownerGet(`day-offs?${range('2031-06-01', '2031-06-01')}&cashierUserId=${c.id}`).expect(200)).body;
+      expect(l.dayOffs[0].kind).toBe('LIBUR');
+      await ownerPost('day-offs', offBody(c.id, ['2031-06-02'], { kind: 'LIBURAN' })).expect(400);
+      await ownerPost('day-offs', offBody(c.id, ['2031-02-30'])).expect(400);
+      await ownerPost('day-offs', offBody(c.id, [])).expect(400);
+    });
+
+    it('shift biasa diblokir pada tanggal libur dan tidak ada yang tersimpan; setelah libur dihapus bisa dijadwalkan', async () => {
+      const c = await newCashier(); const t = await newTemplate();
+      const off = await ownerPost('day-offs', offBody(c.id, ['2031-07-04'])).expect(201);
+      const res = await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: ['2031-07-03', '2031-07-04'] }).expect(409);
+      expect(res.body.error?.code ?? res.body.code).toBe('DAY_OFF');
+      expect((await pool.query(`SELECT count(*)::int n FROM shift_assignments WHERE cashier_user_id = $1`, [c.id])).rows[0].n).toBe(0);
+      await ownerDelete(`day-offs/${off.body.ids[0]}`).expect(200);
+      await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: ['2031-07-03', '2031-07-04'] }).expect(201);
+    });
+
+    it('libur kasir lain tidak memblokir kasir ini', async () => {
+      const a = await newCashier(); const b = await newCashier(); const t = await newTemplate();
+      await ownerPost('day-offs', offBody(a.id, ['2031-08-08'])).expect(201);
+      await ownerPost('schedule/assignments', { cashierUserId: b.id, templateId: t.id, dates: ['2031-08-08'] }).expect(201);
+    });
+
+    it('tanggal yang sudah punya jadwal aktif tidak bisa ditandai libur; setelah dibatalkan bisa', async () => {
+      const c = await newCashier(); const t = await newTemplate();
+      const asg = await ownerPost('schedule/assignments', { cashierUserId: c.id, templateId: t.id, dates: ['2031-09-09'] }).expect(201);
+      const res = await ownerPost('day-offs', offBody(c.id, ['2031-09-08', '2031-09-09'])).expect(409);
+      expect(res.body.error?.code ?? res.body.code).toBe('DAY_OFF_HAS_SHIFT');
+      expect((await pool.query(`SELECT count(*)::int n FROM day_offs WHERE cashier_user_id = $1`, [c.id])).rows[0].n).toBe(0);
+      await request(http()).delete(`/api/v1/owner/schedule/assignments/${asg.body.assignmentIds[0]}`).set(as(owner)).expect(200);
+      await ownerPost('day-offs', offBody(c.id, ['2031-09-08', '2031-09-09'])).expect(201);
+    });
+
+    it('libur ganda pada tanggal yang sama ditolak; tanggal lewat ditolak; hapus libur lewat ditolak', async () => {
+      const c = await newCashier();
+      await ownerPost('day-offs', offBody(c.id, ['2031-10-10'])).expect(201);
+      const dup = await ownerPost('day-offs', offBody(c.id, ['2031-10-10'])).expect(409);
+      expect(dup.body.error?.code ?? dup.body.code).toBe('DUPLICATE_DAY_OFF');
+      const past = await ownerPost('day-offs', offBody(c.id, [jakartaDate(-1)])).expect(409);
+      expect(past.body.error?.code ?? past.body.code).toBe('DAY_OFF_PAST');
+      const old = (await pool.query(
+        `INSERT INTO day_offs (business_id, outlet_id, cashier_user_id, off_date, created_by_user_id) VALUES ($1, $2, $3, $4::date, $5) RETURNING id`,
+        [businessId, outletId, c.id, jakartaDate(-3), ownerId])).rows[0].id as string;
+      await ownerDelete(`day-offs/${old}`).expect(409);
+    });
+
+    it('hari ini boleh ditandai libur bila belum ada jadwal', async () => {
+      const c = await newCashier();
+      await ownerPost('day-offs', offBody(c.id, [jakartaDate(0)])).expect(201);
+    });
+
+    it('izin dadakan tetap boleh di hari libur dan override-nya tercatat di audit', async () => {
+      const c = await newCashier();
+      await ownerPost('day-offs', offBody(c.id, [jakartaDate(0)], { kind: 'SAKIT' })).expect(201);
+      const res = await ownerPost('schedule/ad-hoc', { cashierUserId: c.id, durationMinutes: 60, note: 'Darurat toko ramai' }).expect(201);
+      const row = (await pool.query(`SELECT new_values FROM audit_logs WHERE action = 'schedule.ad_hoc' AND entity_id = $1`, [res.body.id])).rows[0];
+      expect(row.new_values.overridesDayOff).toBe('SAKIT');
+    });
+
+    it('kasir tidak bisa memakai endpoint libur milik Owner; layar kasir menerima libur 7 hari ke depan', async () => {
+      const c = await newCashier();
+      await request(http()).post('/api/v1/owner/day-offs').set(as(c.token)).send(offBody(c.id, ['2031-11-11'])).expect(403);
+      await ownerPost('day-offs', offBody(c.id, [jakartaDate(2)], { kind: 'IZIN', note: 'Urus surat' })).expect(201);
+      await ownerPost('day-offs', offBody(c.id, [jakartaDate(30)])).expect(201);
+      const s = (await c.schedule().expect(200)).body;
+      expect(s.dayOffs).toEqual([{ date: jakartaDate(2), kind: 'IZIN', note: 'Urus surat' }]);
+    });
+
+    it('menghapus libur yang tidak ada atau milik id acak: 404', async () => {
+      await ownerDelete(`day-offs/${randomUUID()}`).expect(404);
+    });
+  });
+
   it('jadwal kasir: layar kasir menerima jadwal 7 hari ke depan dan status boleh-absen', async () => {
     const c = await newCashier();
     await rawAssignment(c.id, '-10 minutes', '5 hours');

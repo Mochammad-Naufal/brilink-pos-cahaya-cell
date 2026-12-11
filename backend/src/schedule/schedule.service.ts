@@ -5,7 +5,7 @@ import { DatabaseService, type Queryable } from '../database/database.service.js
 import { fmtDateTimeShort } from '../owner/owner.dates.js';
 import type { Actor } from '../settings/services.service.js';
 import { EARLY_TOLERANCE_MINUTES } from './schedule.constants.js';
-import type { AdHocDto, CreateAssignmentsDto, CreateTemplateDto, ScheduleRange, UpdateTemplateDto } from './schedule.schemas.js';
+import type { AdHocDto, CreateAssignmentsDto, CreateDayOffsDto, CreateTemplateDto, ScheduleRange, UpdateTemplateDto } from './schedule.schemas.js';
 
 export type AssignmentStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'WAITING' | 'UPCOMING';
 
@@ -34,6 +34,10 @@ const present = (r: AssignmentRow) => ({
   startAt: r.start_at, endAt: r.end_at, source: r.source, note: r.note, status: statusOf(r),
   checkedInAt: r.checked_in_at, lateMinutes: r.late_minutes ?? 0, shiftId: r.shift_id, shiftStatus: r.shift_status, closeType: r.close_type,
 });
+
+interface DayOffRow { id: string; cashier_user_id: string; full_name: string; off_date: string; kind: 'LIBUR' | 'CUTI' | 'SAKIT' | 'IZIN'; note: string | null }
+const dayOffOut = (r: DayOffRow) => ({ id: r.id, cashierUserId: r.cashier_user_id, cashierName: r.full_name, date: r.off_date, kind: r.kind, note: r.note });
+const KIND_LABEL = { LIBUR: 'Libur', CUTI: 'Cuti', SAKIT: 'Sakit', IZIN: 'Izin' } as const;
 
 const isExclusionViolation = (e: unknown) => typeof e === 'object' && e !== null && (e as { code?: string }).code === '23P01';
 
@@ -148,6 +152,15 @@ export class ScheduleService {
       if (!tpl.rows[0]) throw appError(404, 'NOT_FOUND', 'Shift tidak ditemukan');
       if (!tpl.rows[0].is_active) throw appError(409, 'TEMPLATE_INACTIVE', 'Shift ini sudah dinonaktifkan.');
       const dates = [...new Set(dto.dates)];
+      // Kunci kasir agar tidak berpacu dengan penandaan libur pada tanggal yang sama.
+      await tx.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [dto.cashierUserId]);
+      const off = await tx.query<{ off_date: string; kind: DayOffRow['kind'] }>(
+        `SELECT off_date::text off_date, kind FROM day_offs WHERE cashier_user_id = $1 AND off_date = ANY($2::date[]) ORDER BY off_date LIMIT 1`,
+        [dto.cashierUserId, dates],
+      );
+      if (off.rows[0]) {
+        throw appError(409, 'DAY_OFF', `${cashier.full_name} ${KIND_LABEL[off.rows[0].kind]} pada tanggal ${off.rows[0].off_date}. Hapus liburnya dulu bila ingin menjadwalkan shift.`);
+      }
       try {
         const { rows } = await tx.query<{ id: string; work_date: string; start_at: Date; past: boolean }>(
           `INSERT INTO shift_assignments (business_id, outlet_id, cashier_user_id, template_id, name, work_date, start_at, end_at, source, created_by_user_id)
@@ -179,6 +192,10 @@ export class ScheduleService {
   async createAdHoc(actor: Actor, dto: AdHocDto) {
     return this.db.transaction(async (tx) => {
       const cashier = await this.cashierOf(tx, actor, dto.cashierUserId);
+      const offToday = await tx.query<{ kind: DayOffRow['kind'] }>(
+        `SELECT d.kind FROM day_offs d JOIN outlets o ON o.id = d.outlet_id WHERE d.cashier_user_id = $1 AND d.off_date = (now() AT TIME ZONE o.timezone)::date`,
+        [dto.cashierUserId],
+      );
       try {
         const { rows } = await tx.query<{ id: string; start_at: Date; end_at: Date }>(
           `INSERT INTO shift_assignments (business_id, outlet_id, cashier_user_id, name, work_date, start_at, end_at, source, note, created_by_user_id)
@@ -189,7 +206,7 @@ export class ScheduleService {
         );
         await writeAudit(tx, {
           ...actor, actorUserId: actor.userId, action: 'schedule.ad_hoc', entityType: 'shift_assignment', entityId: rows[0].id,
-          newValues: { cashierUserId: dto.cashierUserId, cashierName: cashier.full_name, durationMinutes: dto.durationMinutes, note: dto.note },
+          newValues: { cashierUserId: dto.cashierUserId, cashierName: cashier.full_name, durationMinutes: dto.durationMinutes, note: dto.note, ...(offToday.rows[0] ? { overridesDayOff: offToday.rows[0].kind } : {}) },
         });
         return { id: rows[0].id, startAt: rows[0].start_at, endAt: rows[0].end_at };
       } catch (e) {
@@ -222,6 +239,80 @@ export class ScheduleService {
     });
   }
 
+  // ── Hari libur (Owner) ─────────────────────────────────────────────────
+
+  private async dayOffsIn(db: Queryable, businessId: string, from: string, to: string, cashierUserId: string | null) {
+    const { rows } = await db.query<DayOffRow>(
+      `SELECT d.id, d.cashier_user_id, u.full_name, d.off_date::text off_date, d.kind, d.note
+         FROM day_offs d JOIN users u ON u.id = d.cashier_user_id
+        WHERE d.business_id = $1 AND d.off_date BETWEEN $2::date AND $3::date AND ($4::uuid IS NULL OR d.cashier_user_id = $4)
+        ORDER BY d.off_date, u.full_name`,
+      [businessId, from, to, cashierUserId],
+    );
+    return rows.map(dayOffOut);
+  }
+
+  async listDayOffs(actor: Actor, range: ScheduleRange) {
+    return { dayOffs: await this.dayOffsIn(this.db, actor.businessId, range.from, range.to, range.cashierUserId ?? null) };
+  }
+
+  /** Menandai libur satu kasir pada beberapa tanggal (atomik). Tanggal lewat atau yang sudah punya penugasan aktif ditolak. */
+  async createDayOffs(actor: Actor, dto: CreateDayOffsDto) {
+    return this.db.transaction(async (tx) => {
+      const cashier = await this.cashierOf(tx, actor, dto.cashierUserId);
+      await tx.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [dto.cashierUserId]);
+      const dates = [...new Set(dto.dates)].sort();
+      const past = await tx.query<{ d: string }>(
+        `SELECT d::text d FROM unnest($1::date[]) d, outlets o WHERE o.id = $2 AND d < (now() AT TIME ZONE o.timezone)::date ORDER BY d LIMIT 1`,
+        [dates, cashier.outlet_id],
+      );
+      if (past.rows[0]) throw appError(409, 'DAY_OFF_PAST', `Tanggal ${past.rows[0].d} sudah lewat. Libur hanya bisa dibuat untuk hari ini atau berikutnya.`);
+      const clash = await tx.query<{ work_date: string; name: string }>(
+        `SELECT work_date::text work_date, name FROM shift_assignments
+          WHERE cashier_user_id = $1 AND cancelled_at IS NULL AND work_date = ANY($2::date[]) ORDER BY work_date, start_at LIMIT 1`,
+        [dto.cashierUserId, dates],
+      );
+      if (clash.rows[0]) {
+        throw appError(409, 'DAY_OFF_HAS_SHIFT', `Tanggal ${clash.rows[0].work_date} sudah ada jadwal ${clash.rows[0].name} untuk ${cashier.full_name}. Batalkan jadwal itu dulu.`);
+      }
+      try {
+        const { rows } = await tx.query<{ id: string }>(
+          `INSERT INTO day_offs (business_id, outlet_id, cashier_user_id, off_date, kind, note, created_by_user_id)
+           SELECT $1, $2, $3, d, $4::"DayOffKind", $5, $6 FROM unnest($7::date[]) d RETURNING id`,
+          [actor.businessId, cashier.outlet_id, dto.cashierUserId, dto.kind, dto.note || null, actor.userId, dates],
+        );
+        await writeAudit(tx, {
+          ...actor, actorUserId: actor.userId, action: 'day_off.create', entityType: 'day_off', entityId: rows[0].id,
+          newValues: { cashierUserId: dto.cashierUserId, cashierName: cashier.full_name, dates, kind: dto.kind, note: dto.note ?? null },
+        });
+        return { created: rows.length, ids: rows.map((r) => r.id) };
+      } catch (e) {
+        if (isUniqueViolation(e)) throw appError(409, 'DUPLICATE_DAY_OFF', `${cashier.full_name} sudah punya libur pada salah satu tanggal itu.`);
+        throw e;
+      }
+    });
+  }
+
+  async deleteDayOff(actor: Actor, id: string) {
+    assertUuid(id, 'Libur');
+    return this.db.transaction(async (tx) => {
+      const { rows } = await tx.query<{ id: string; cashier_user_id: string; off_date: string; kind: string; note: string | null; past: boolean }>(
+        `SELECT d.id, d.cashier_user_id, d.off_date::text off_date, d.kind, d.note, (d.off_date < (now() AT TIME ZONE o.timezone)::date) past
+           FROM day_offs d JOIN outlets o ON o.id = d.outlet_id WHERE d.id = $1 AND d.business_id = $2 FOR UPDATE OF d`,
+        [id, actor.businessId],
+      );
+      const d = rows[0];
+      if (!d) throw appError(404, 'NOT_FOUND', 'Libur tidak ditemukan');
+      if (d.past) throw appError(409, 'DAY_OFF_PAST', 'Libur yang sudah lewat tidak bisa dihapus.');
+      await tx.query(`DELETE FROM day_offs WHERE id = $1`, [id]);
+      await writeAudit(tx, {
+        ...actor, actorUserId: actor.userId, action: 'day_off.delete', entityType: 'day_off', entityId: id,
+        oldValues: { cashierUserId: d.cashier_user_id, date: d.off_date, kind: d.kind, note: d.note },
+      });
+      return { id };
+    });
+  }
+
   /** Rekap absensi per kasir dan per penugasan pada rentang tanggal. Penugasan yang belum berakhir tidak dihitung "tidak hadir". */
   async attendance(actor: Actor, range: ScheduleRange) {
     const { assignments } = await this.schedule(actor, range);
@@ -236,7 +327,8 @@ export class ScheduleService {
       }
       byCashier.set(a.cashierUserId, s);
     }
-    return { items: assignments, summary: [...byCashier.values()].sort((x, y) => x.cashierName.localeCompare(y.cashierName)) };
+    const dayOffs = await this.dayOffsIn(this.db, actor.businessId, range.from, range.to, range.cashierUserId ?? null);
+    return { items: assignments, dayOffs, summary: [...byCashier.values()].sort((x, y) => x.cashierName.localeCompare(y.cashierName)) };
   }
 
   // ── Sisi kasir ─────────────────────────────────────────────────────────
@@ -298,6 +390,11 @@ export class ScheduleService {
       reason: window.allowed ? null : { code: window.code, message: window.message },
       next: window.allowed ? null : window.next,
       upcoming: rows.map(present),
+      dayOffs: (await this.db.query<{ off_date: string; kind: DayOffRow['kind']; note: string | null }>(
+        `SELECT d.off_date::text off_date, d.kind, d.note FROM day_offs d JOIN outlets o ON o.id = d.outlet_id
+          WHERE d.cashier_user_id = $1 AND d.off_date BETWEEN (now() AT TIME ZONE o.timezone)::date AND (now() AT TIME ZONE o.timezone)::date + 7 ORDER BY d.off_date`,
+        [userId],
+      )).rows.map((r) => ({ date: r.off_date, kind: r.kind, note: r.note })),
     };
   }
 }

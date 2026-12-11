@@ -63,6 +63,13 @@ enum ShiftStatus {
   CLOSED
 }
 
+enum DayOffKind {
+  LIBUR
+  CUTI
+  SAKIT
+  IZIN
+}
+
 enum AssignmentSource {
   SCHEDULE
   AD_HOC
@@ -133,6 +140,7 @@ model Business {
   shifts             Shift[]
   shiftTemplates     ShiftTemplate[]
   shiftAssignments   ShiftAssignment[]
+  dayOffs            DayOff[]
   attendances        Attendance[]
   transactions       Transaction[]
   journalEntries     JournalEntry[]
@@ -163,6 +171,7 @@ model Outlet {
   transactions        Transaction[]
   shiftTemplates      ShiftTemplate[]
   shiftAssignments    ShiftAssignment[]
+  dayOffs             DayOff[]
   attendances         Attendance[]
   journalEntries      JournalEntry[]
   accountTransfers    AccountTransfer[]
@@ -204,6 +213,8 @@ model User {
   assignmentsAsCashier     ShiftAssignment[]   @relation("AssignmentCashier")
   assignmentsCreated       ShiftAssignment[]   @relation("AssignmentCreator")
   assignmentsCancelled     ShiftAssignment[]   @relation("AssignmentCanceller")
+  dayOffsAsCashier         DayOff[]            @relation("DayOffCashier")
+  dayOffsCreated           DayOff[]            @relation("DayOffCreator")
   attendances              Attendance[]        @relation("AttendanceCashier")
   transactionsAsCashier    Transaction[]       @relation("TransactionCashier")
   transactionsReversed     Transaction[]       @relation("TransactionReverser")
@@ -693,4 +704,25 @@ model Attendance {
 
   @@index([outletId, checkedInAt])
   @@map("attendances")
+}
+
+model DayOff {
+  id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId      String     @map("business_id") @db.Uuid
+  outletId        String     @map("outlet_id") @db.Uuid
+  cashierUserId   String     @map("cashier_user_id") @db.Uuid
+  offDate         DateTime   @map("off_date") @db.Date
+  kind            DayOffKind @default(LIBUR)
+  note            String?
+  createdByUserId String     @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business  Business @relation(fields: [businessId], references: [id])
+  outlet    Outlet   @relation(fields: [outletId], references: [id])
+  cashier   User     @relation("DayOffCashier", fields: [cashierUserId], references: [id])
+  createdBy User     @relation("DayOffCreator", fields: [createdByUserId], references: [id])
+
+  @@unique([cashierUserId, offDate])
+  @@index([outletId, offDate])
+  @@map("day_offs")
 }

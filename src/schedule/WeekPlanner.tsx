@@ -7,7 +7,7 @@ import { AutoNotice, ErrorToast } from './Notice.tsx';
 import { btnAccent, btnGhost, btnPrimary, rowHover, Spinner } from './fx.tsx';
 import { TemplatesTab } from './TemplatesTab.tsx';
 import { addDays, rangeLabel, todayIso } from '../utils/dates.ts';
-import { hm, scheduleApi, STATUS_CLS, STATUS_LABEL, type Assignment, type ShiftTemplate } from './scheduleApi.ts';
+import { hm, scheduleApi, STATUS_CLS, STATUS_LABEL, KIND_LABEL, type Assignment, type DayOff, type ShiftTemplate } from './scheduleApi.ts';
 
 const DAY = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const mondayOf = (iso: string) => addDays(iso, -((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7));
@@ -69,6 +69,7 @@ export function WeekPlanner() {
   const tpl = useLoad(() => scheduleApi.templates(), tplStamp);
   const cashiersQ = useLoad(() => settingsApi.cashiers());
   const sched = useLoad(() => scheduleApi.schedule(weekStart, addDays(weekStart, 6)), Number(weekStart.replace(/-/g, '')) * 1000 + stamp);
+  const offQ = useLoad(() => scheduleApi.dayOffs(weekStart, addDays(weekStart, 6)), Number(weekStart.replace(/-/g, '')) * 1000 + stamp);
   const refresh = () => setStamp((n) => n + 1);
 
   const cashiers = (cashiersQ.data ?? []).filter((c) => c.accountStatus === 'ACTIVE');
@@ -79,6 +80,13 @@ export function WeekPlanner() {
     byCell.set(k, [...(byCell.get(k) ?? []), a]);
   }
 
+  const offBy = new Map<string, DayOff>((offQ.data?.dayOffs ?? []).map((d) => [`${d.cashierUserId}|${d.date}`, d]));
+
+  async function removeOff(d: DayOff) {
+    if (!window.confirm(`Hapus ${KIND_LABEL[d.kind]} ${d.cashierName} tanggal ${d.date}?`)) return;
+    setError(null); setNotice(null);
+    try { await scheduleApi.deleteDayOff(d.id); refresh(); } catch (e) { setError(errorText(e)); }
+  }
   async function add(cashierUserId: string, date: string, templateId: string) {
     if (!templateId) return;
     setBusyCell(`${cashierUserId}|${date}`); setError(null); setNotice(null);
@@ -120,7 +128,7 @@ export function WeekPlanner() {
       {showAdHoc && <div className="fx-fade"><AdHocPanel cashiers={cashiers} onDone={(m) => { showNotice(m, 10000); setShowAdHoc(false); refresh(); }} /></div>}
       {notice && <AutoNotice key={notice.id} text={notice.text} ms={notice.ms} onClose={() => setNotice(null)} />}
       {error && <ErrorToast key={error} text={error} onClose={() => setError(null)} />}
-      <ErrorNote text={sched.error ?? tpl.error ?? cashiersQ.error} />
+      <ErrorNote text={sched.error ?? tpl.error ?? cashiersQ.error ?? offQ.error} />
 
       {templates.length === 0 && tpl.data && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Belum ada template shift aktif. Klik "Kelola Template Shift" di atas untuk membuat shift pertama (mis. Shift 1 07:00–14:00).</p>
@@ -147,6 +155,7 @@ export function WeekPlanner() {
                   const key = `${c.id}|${d}`;
                   const list = byCell.get(key) ?? [];
                   const past = d < today;
+                  const off = offBy.get(key);
                   return (
                     <td key={d} className={`px-1 py-1.5 ${d === today ? 'bg-orange-50/40' : ''}`}>
                       <div className="space-y-1">
@@ -163,7 +172,13 @@ export function WeekPlanner() {
                             </div>
                           );
                         })}
-                        {!past && templates.length > 0 && (
+                        {off && (
+                          <div title={off.note ?? undefined} className="fx-fade flex items-start justify-between gap-1 rounded-lg border border-amber-300 bg-amber-100 px-1.5 py-1 text-[11px] font-bold leading-tight text-amber-800">
+                            <span>{KIND_LABEL[off.kind]}{off.note && <span className="block truncate font-normal">{off.note}</span>}</span>
+                            {!past && <button aria-label={`Hapus ${KIND_LABEL[off.kind]} ${c.fullName} ${d}`} className="-mt-0.5 text-sm opacity-60 transition hover:opacity-100 active:scale-90" onClick={() => void removeOff(off)}>×</button>}
+                          </div>
+                        )}
+                        {!past && !off && templates.length > 0 && (
                           <select
                             aria-label={`Tambah jadwal ${c.fullName} tanggal ${d}`} disabled={busyCell === key} value=""
                             className="w-full cursor-pointer rounded-lg border border-dashed border-slate-300 bg-white px-1 py-1 text-[11px] text-slate-500 transition duration-150 hover:border-[#FF6600] hover:text-[#FF6600] disabled:cursor-wait motion-reduce:transition-none"
@@ -182,7 +197,7 @@ export function WeekPlanner() {
           </tbody>
         </table>
       </Card>
-      <p className="text-[11px] text-slate-400">⚡ = izin dadakan. Kasir hanya bisa absen dan buka shift pada jadwalnya (mulai 30 menit sebelum jam mulai). Shift yang tidak ditutup lebih dari 8 jam setelah jam selesai ditutup otomatis dan muncul di Perlu Tindakan.</p>
+      <p className="text-[11px] text-slate-400">⚡ = izin dadakan. Hari libur memblokir jadwal shift biasa (izin dadakan tetap bisa). Kasir hanya bisa absen dan buka shift pada jadwalnya (mulai 30 menit sebelum jam mulai). Shift yang tidak ditutup lebih dari 8 jam setelah jam selesai ditutup otomatis dan muncul di Perlu Tindakan.</p>
     </div>
   );
 }

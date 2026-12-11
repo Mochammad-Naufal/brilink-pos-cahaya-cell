@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { addDays, longDate, todayIso } from '../utils/dates.ts';
 import { Badge, Card, ErrorNote, errorText, Field, inputCls } from '../settings/ui.tsx';
 import { btnGhost, btnPrimary, Spinner } from './fx.tsx';
-import { hm, scheduleApi, STATUS_CLS, STATUS_LABEL, type Assignment, type AttendanceSummary } from './scheduleApi.ts';
+import { hm, scheduleApi, STATUS_CLS, STATUS_LABEL, KIND_LABEL, type Assignment, type AttendanceSummary, type DayOff } from './scheduleApi.ts';
 
 export function AttendanceTab() {
   const [from, setFrom] = useState(addDays(todayIso(), -6));
   const [to, setTo] = useState(todayIso());
-  const [data, setData] = useState<{ items: Assignment[]; summary: AttendanceSummary[] } | null>(null);
+  const [data, setData] = useState<{ items: Assignment[]; dayOffs: DayOff[]; summary: AttendanceSummary[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -26,7 +26,7 @@ export function AttendanceTab() {
           <button className={btnPrimary} disabled={busy} onClick={() => void load(from, to)}>{busy && <Spinner />}{busy ? 'Memuat…' : 'Tampilkan'}</button>
           <button className={btnGhost} onClick={() => { const f = addDays(todayIso(), -6); const t = todayIso(); setFrom(f); setTo(t); void load(f, t); }}>7 hari terakhir</button>
         </div>
-        <p className="mt-2 text-[11px] text-slate-400">Maksimal 93 hari. Jadwal yang belum berakhir tidak dihitung sebagai tidak hadir.</p>
+        <p className="mt-2 text-[11px] text-slate-400">Maksimal 93 hari. Jadwal yang belum berakhir tidak dihitung sebagai tidak hadir. Hari libur tidak dihitung sebagai tidak hadir.</p>
         <ErrorNote text={error} />
       </Card>
 
@@ -53,6 +53,26 @@ export function AttendanceTab() {
               </tbody>
             </table>
           </Card>
+
+          {data.dayOffs.length > 0 && (
+            <Card className="!p-0 overflow-x-auto">
+              <table className="w-full min-w-[480px] text-sm">
+                <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-400">
+                  <th className="px-4 py-3">Tanggal libur</th><th className="px-2 py-3">Kasir</th><th className="px-2 py-3">Jenis</th><th className="px-4 py-3">Catatan</th>
+                </tr></thead>
+                <tbody>
+                  {data.dayOffs.map((d) => (
+                    <tr key={d.id} className="border-t border-slate-100">
+                      <td className="px-4 py-2.5 whitespace-nowrap">{longDate(d.date)}</td>
+                      <td className="px-2 py-2.5 font-semibold text-[#001E36]">{d.cashierName}</td>
+                      <td className="px-2 py-2.5"><Badge tone="amber">{KIND_LABEL[d.kind]}</Badge></td>
+                      <td className="px-4 py-2.5 text-xs text-slate-600">{d.note ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Card>
+          )}
 
           <Card className="!p-0 overflow-x-auto">
             <table className="w-full min-w-[640px] text-sm">

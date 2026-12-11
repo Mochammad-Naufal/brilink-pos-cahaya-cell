@@ -7,6 +7,9 @@ export interface Assignment {
   startAt: string; endAt: string; source: 'SCHEDULE' | 'AD_HOC'; note: string | null; status: AssignmentStatus;
   checkedInAt: string | null; lateMinutes: number; shiftId: string | null; shiftStatus: 'OPEN' | 'CLOSED' | null; closeType: 'MANUAL' | 'AUTO' | null;
 }
+export type DayOffKind = 'LIBUR' | 'CUTI' | 'SAKIT' | 'IZIN';
+export interface DayOff { id: string; cashierUserId: string; cashierName: string; date: string; kind: DayOffKind; note: string | null }
+export const KIND_LABEL: Record<DayOffKind, string> = { LIBUR: 'Libur', CUTI: 'Cuti', SAKIT: 'Sakit', IZIN: 'Izin' };
 export interface AttendanceSummary { cashierUserId: string; cashierName: string; scheduled: number; present: number; late: number; absent: number; totalLateMinutes: number }
 
 export const scheduleApi = {
@@ -14,14 +17,20 @@ export const scheduleApi = {
   createTemplate: (b: { name: string; startTime: string; endTime: string }) => apiJson<ShiftTemplate>('/owner/shift-templates', { method: 'POST', body: b }),
   updateTemplate: (id: string, b: Partial<{ name: string; startTime: string; endTime: string; isActive: boolean }>) =>
     apiJson<ShiftTemplate>(`/owner/shift-templates/${id}`, { method: 'PATCH', body: b }),
-  schedule: (from: string, to: string) => apiJson<{ assignments: Assignment[] }>(`/owner/schedule?from=${from}&to=${to}`),
+  schedule: (from: string, to: string, cashierUserId?: string) =>
+    apiJson<{ assignments: Assignment[] }>(`/owner/schedule?from=${from}&to=${to}${cashierUserId ? `&cashierUserId=${cashierUserId}` : ''}`),
+  dayOffs: (from: string, to: string, cashierUserId?: string) =>
+    apiJson<{ dayOffs: DayOff[] }>(`/owner/day-offs?from=${from}&to=${to}${cashierUserId ? `&cashierUserId=${cashierUserId}` : ''}`),
+  createDayOffs: (b: { cashierUserId: string; dates: string[]; kind: DayOffKind; note?: string }) =>
+    apiJson<{ created: number }>('/owner/day-offs', { method: 'POST', body: b }),
+  deleteDayOff: (id: string) => apiJson<{ id: string }>(`/owner/day-offs/${id}`, { method: 'DELETE' }),
   assign: (b: { cashierUserId: string; templateId: string; dates: string[] }) =>
     apiJson<{ created: number }>('/owner/schedule/assignments', { method: 'POST', body: b }),
   cancel: (id: string) => apiJson<{ id: string }>(`/owner/schedule/assignments/${id}`, { method: 'DELETE' }),
   adHoc: (b: { cashierUserId: string; durationMinutes: number; note: string }) =>
     apiJson<{ id: string; startAt: string; endAt: string }>('/owner/schedule/ad-hoc', { method: 'POST', body: b }),
   attendance: (from: string, to: string, cashierUserId?: string) =>
-    apiJson<{ items: Assignment[]; summary: AttendanceSummary[] }>(`/owner/attendance?from=${from}&to=${to}${cashierUserId ? `&cashierUserId=${cashierUserId}` : ''}`),
+    apiJson<{ items: Assignment[]; dayOffs: DayOff[]; summary: AttendanceSummary[] }>(`/owner/attendance?from=${from}&to=${to}${cashierUserId ? `&cashierUserId=${cashierUserId}` : ''}`),
 };
 
 export const STATUS_LABEL: Record<AssignmentStatus, string> = { PRESENT: 'Hadir', LATE: 'Telat', ABSENT: 'Tidak hadir', WAITING: 'Menunggu absen', UPCOMING: 'Mendatang' };

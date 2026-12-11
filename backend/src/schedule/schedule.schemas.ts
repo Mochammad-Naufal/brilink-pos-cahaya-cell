@@ -32,6 +32,15 @@ export const adHocSchema = z.strictObject({
 });
 export type AdHocDto = z.infer<typeof adHocSchema>;
 
+export const DAY_OFF_KINDS = ['LIBUR', 'CUTI', 'SAKIT', 'IZIN'] as const;
+export const createDayOffsSchema = z.strictObject({
+  cashierUserId: z.uuid('Kasir tidak valid'),
+  dates: z.array(ymd).min(1, 'Pilih minimal satu tanggal').max(31, 'Maksimal 31 tanggal sekaligus'),
+  kind: z.enum(DAY_OFF_KINDS, 'Jenis libur tidak valid').default('LIBUR'),
+  note: z.string().trim().max(200, 'Catatan maksimal 200 karakter').optional(),
+});
+export type CreateDayOffsDto = z.infer<typeof createDayOffsSchema>;
+
 export const scheduleRangeSchema = z
   .object({ from: ymd, to: ymd, cashierUserId: z.uuid().optional() })
   .refine((v) => v.from <= v.to, { path: ['to'], message: 'Tanggal akhir tidak boleh sebelum tanggal awal' })

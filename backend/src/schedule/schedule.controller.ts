@@ -5,8 +5,8 @@ import type { AuthedRequest } from '../auth/auth.guard.js';
 import { appError } from '../common/app-error.js';
 import type { Actor } from '../settings/services.service.js';
 import {
-  type AdHocDto, type CreateAssignmentsDto, type CreateTemplateDto, type ScheduleRange, type UpdateTemplateDto,
-  adHocSchema, createAssignmentsSchema, createTemplateSchema, scheduleRangeSchema, updateTemplateSchema,
+  type AdHocDto, type CreateAssignmentsDto, type CreateDayOffsDto, type CreateTemplateDto, type ScheduleRange, type UpdateTemplateDto,
+  adHocSchema, createAssignmentsSchema, createDayOffsSchema, createTemplateSchema, scheduleRangeSchema, updateTemplateSchema,
 } from './schedule.schemas.js';
 import { ScheduleService } from './schedule.service.js';
 
@@ -59,6 +59,21 @@ export class ScheduleController {
   @HttpCode(200)
   cancel(@Param('id') id: string, @Req() req: Request) {
     return this.schedule.cancelAssignment(actorOf(req), id);
+  }
+
+  @Get('day-offs')
+  dayOffs(@Query() query: Record<string, unknown>, @Req() req: Request) {
+    return this.schedule.listDayOffs(actorOf(req), parseRange(query));
+  }
+  @Post('day-offs')
+  @HttpCode(201)
+  createDayOffs(@Body({ schema: createDayOffsSchema }) body: CreateDayOffsDto, @Req() req: Request) {
+    return this.schedule.createDayOffs(actorOf(req), body);
+  }
+  @Delete('day-offs/:id')
+  @HttpCode(200)
+  deleteDayOff(@Param('id') id: string, @Req() req: Request) {
+    return this.schedule.deleteDayOff(actorOf(req), id);
   }
 
   @Get('attendance')
