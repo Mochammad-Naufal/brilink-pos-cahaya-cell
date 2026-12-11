@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Badge, btnGhost, btnPrimary, Card, ErrorNote, errorText, Field, inputCls, useLoad } from '../settings/ui.tsx';
+import { Badge, Card, ErrorNote, errorText, Field, inputCls, useLoad } from '../settings/ui.tsx';
+import { btnGhost, btnPrimary, Spinner } from './fx.tsx';
 import { scheduleApi, type ShiftTemplate } from './scheduleApi.ts';
 
-function TemplateRow({ t, onChanged }: { t: ShiftTemplate; onChanged: () => void }) {
+function TemplateRow({ t, onChanged, compact }: { t: ShiftTemplate; onChanged: () => void; compact?: boolean }) {
   const [edit, setEdit] = useState(false);
   const [name, setName] = useState(t.name);
   const [start, setStart] = useState(t.startTime);
@@ -17,11 +18,11 @@ function TemplateRow({ t, onChanged }: { t: ShiftTemplate; onChanged: () => void
   return (
     <div className={`border-t border-slate-100 py-3 ${t.isActive ? '' : 'opacity-60'}`}>
       {edit ? (
-        <div className="grid gap-2 sm:grid-cols-[1fr_8rem_8rem_auto] sm:items-end">
-          <Field label="Nama shift"><input className={inputCls} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /></Field>
+        <div className={`grid gap-2 ${compact ? 'grid-cols-2' : 'sm:grid-cols-[1fr_8rem_8rem_auto] sm:items-end'}`}>
+          <div className={compact ? 'col-span-2' : ''}><Field label="Nama shift"><input className={inputCls} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /></Field></div>
           <Field label="Mulai"><input className={inputCls} type="time" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
           <Field label="Selesai"><input className={inputCls} type="time" value={end} onChange={(e) => setEnd(e.target.value)} /></Field>
-          <div className="flex gap-2">
+          <div className={`flex gap-2 ${compact ? 'col-span-2' : ''}`}>
             <button className={btnPrimary} disabled={busy} onClick={() => run(() => scheduleApi.updateTemplate(t.id, { name, startTime: start, endTime: end }))}>Simpan</button>
             <button className={btnGhost} onClick={() => { setEdit(false); setName(t.name); setStart(t.startTime); setEnd(t.endTime); }}>Batal</button>
           </div>
@@ -43,7 +44,7 @@ function TemplateRow({ t, onChanged }: { t: ShiftTemplate; onChanged: () => void
   );
 }
 
-export function TemplatesTab({ onChanged }: { onChanged: () => void }) {
+export function TemplatesTab({ onChanged, compact = false }: { onChanged: () => void; compact?: boolean }) {
   const { data, error, reload } = useLoad(() => scheduleApi.templates());
   const [name, setName] = useState('');
   const [start, setStart] = useState('07:00');
@@ -71,15 +72,15 @@ export function TemplatesTab({ onChanged }: { onChanged: () => void }) {
         <div className="mt-3">
           {!data && !error && <p className="text-sm text-slate-500">Memuat…</p>}
           {data?.length === 0 && <p className="text-sm text-slate-500">Belum ada template. Buat dulu di bawah, misalnya Shift 1 07:00–14:00.</p>}
-          {data?.map((t) => <TemplateRow key={`${t.id}-${t.name}-${t.startTime}-${t.endTime}-${t.isActive}`} t={t} onChanged={changed} />)}
+          {data?.map((t) => <TemplateRow key={`${t.id}-${t.name}-${t.startTime}-${t.endTime}-${t.isActive}`} t={t} onChanged={changed} compact={compact} />)}
         </div>
       </Card>
       <Card>
-        <form className="grid gap-2 sm:grid-cols-[1fr_8rem_8rem_auto] sm:items-end" onSubmit={submit}>
-          <Field label="Nama shift baru"><input className={inputCls} value={name} maxLength={40} placeholder="mis. Shift 1" onChange={(e) => setName(e.target.value)} required /></Field>
+        <form className={`grid gap-2 ${compact ? 'grid-cols-2' : 'sm:grid-cols-[1fr_8rem_8rem_auto] sm:items-end'}`} onSubmit={submit}>
+          <div className={compact ? 'col-span-2' : ''}><Field label="Nama shift baru"><input className={inputCls} value={name} maxLength={40} placeholder="mis. Shift 1" onChange={(e) => setName(e.target.value)} required /></Field></div>
           <Field label="Mulai"><input className={inputCls} type="time" value={start} onChange={(e) => setStart(e.target.value)} required /></Field>
           <Field label="Selesai"><input className={inputCls} type="time" value={end} onChange={(e) => setEnd(e.target.value)} required /></Field>
-          <button className={btnPrimary} disabled={busy}>{busy ? 'Menyimpan…' : 'Tambah shift'}</button>
+          <button className={`${btnPrimary} ${compact ? 'col-span-2' : ''}`} disabled={busy}>{busy && <Spinner />}{busy ? 'Menyimpan…' : 'Tambah shift'}</button>
         </form>
         <ErrorNote text={formError} />
       </Card>

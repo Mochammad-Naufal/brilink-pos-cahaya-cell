@@ -18,13 +18,15 @@ export function ScheduleView() {
         {TABS.map((t) => (
           <button
             key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
-            className={`whitespace-nowrap rounded-xl px-4 py-2 text-sm font-bold ${tab === t.id ? 'bg-white text-[#001E36] shadow-xs' : 'text-slate-500'}`}
+            className={`whitespace-nowrap rounded-xl px-4 py-2 text-sm font-bold transition duration-150 active:scale-95 motion-reduce:transition-none ${tab === t.id ? 'bg-white text-[#001E36] shadow-xs' : 'text-slate-500 hover:bg-white/60 hover:text-slate-700'}`}
           >{t.label}</button>
         ))}
       </div>
-      {tab === 'plan' && <WeekPlanner templatesVersion={templatesVersion} />}
-      {tab === 'attendance' && <AttendanceTab />}
-      {tab === 'templates' && <TemplatesTab onChanged={() => setTemplatesVersion((n) => n + 1)} />}
+      <div key={tab} className="fx-fade">
+        {tab === 'plan' && <WeekPlanner templatesVersion={templatesVersion} />}
+        {tab === 'attendance' && <AttendanceTab />}
+        {tab === 'templates' && <TemplatesTab onChanged={() => setTemplatesVersion((n) => n + 1)} />}
+      </div>
     </div>
   );
 }

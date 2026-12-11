@@ -703,3 +703,17 @@ label.cursor-pointer:has(input[type="file"]):active,
     transform: none !important;
   }
 }
+
+/* Animasi ringan untuk layar Jadwal & Absensi. Dimatikan bila pengguna memilih "kurangi gerakan". */
+@keyframes fx-fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes fx-slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+@keyframes fx-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fx-spin { to { transform: rotate(360deg); } }
+.fx-fade { animation: fx-fade-in 0.2s ease-out both; }
+.fx-slide { animation: fx-slide-in 0.22s ease-out both; }
+.fx-backdrop { animation: fx-backdrop-in 0.2s ease-out both; }
+.fx-spin { animation: fx-spin 0.7s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .fx-fade, .fx-slide, .fx-backdrop { animation: none; }
+  .fx-spin { animation-duration: 2s; }
+}

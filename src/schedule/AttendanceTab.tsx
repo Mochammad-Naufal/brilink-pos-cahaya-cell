@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { addDays, longDate, todayIso } from '../utils/dates.ts';
-import { Badge, btnGhost, btnPrimary, Card, ErrorNote, errorText, Field, inputCls } from '../settings/ui.tsx';
+import { Badge, Card, ErrorNote, errorText, Field, inputCls } from '../settings/ui.tsx';
+import { btnGhost, btnPrimary, Spinner } from './fx.tsx';
 import { hm, scheduleApi, STATUS_CLS, STATUS_LABEL, type Assignment, type AttendanceSummary } from './scheduleApi.ts';
 
 export function AttendanceTab() {
@@ -22,7 +23,7 @@ export function AttendanceTab() {
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Dari"><input className={inputCls} type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field>
           <Field label="Sampai"><input className={inputCls} type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
-          <button className={btnPrimary} disabled={busy} onClick={() => void load(from, to)}>{busy ? 'Memuat…' : 'Tampilkan'}</button>
+          <button className={btnPrimary} disabled={busy} onClick={() => void load(from, to)}>{busy && <Spinner />}{busy ? 'Memuat…' : 'Tampilkan'}</button>
           <button className={btnGhost} onClick={() => { const f = addDays(todayIso(), -6); const t = todayIso(); setFrom(f); setTo(t); void load(f, t); }}>7 hari terakhir</button>
         </div>
         <p className="mt-2 text-[11px] text-slate-400">Maksimal 93 hari. Jadwal yang belum berakhir tidak dihitung sebagai tidak hadir.</p>
