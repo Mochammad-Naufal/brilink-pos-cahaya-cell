@@ -9,6 +9,14 @@ export interface Assignment {
 }
 export type DayOffKind = 'LIBUR' | 'CUTI' | 'SAKIT' | 'IZIN';
 export interface DayOff { id: string; cashierUserId: string; cashierName: string; date: string; kind: DayOffKind; note: string | null }
+export type TodayStatus = AssignmentStatus | 'DAY_OFF' | 'NO_SCHEDULE';
+export interface CashierOverview {
+  id: string; username: string; fullName: string; phone: string | null; accountStatus: 'ACTIVE' | 'INACTIVE' | 'LOCKED'; joinedAt: string;
+  next: { name: string; startAt: string; endAt: string } | null;
+  todayStatus: TodayStatus; todayDayOff: DayOffKind | null;
+  lastShift: { openedAt: string; closedAt: string | null; status: 'OPEN' | 'CLOSED'; closeType: 'MANUAL' | 'AUTO' } | null;
+  pendingReview: number; transactionCount: number;
+}
 export const KIND_LABEL: Record<DayOffKind, string> = { LIBUR: 'Libur', CUTI: 'Cuti', SAKIT: 'Sakit', IZIN: 'Izin' };
 export interface AttendanceSummary { cashierUserId: string; cashierName: string; scheduled: number; present: number; late: number; absent: number; totalLateMinutes: number }
 
@@ -17,6 +25,7 @@ export const scheduleApi = {
   createTemplate: (b: { name: string; startTime: string; endTime: string }) => apiJson<ShiftTemplate>('/owner/shift-templates', { method: 'POST', body: b }),
   updateTemplate: (id: string, b: Partial<{ name: string; startTime: string; endTime: string; isActive: boolean }>) =>
     apiJson<ShiftTemplate>(`/owner/shift-templates/${id}`, { method: 'PATCH', body: b }),
+  cashiersOverview: () => apiJson<{ today: string; cashiers: CashierOverview[] }>('/owner/cashiers-overview'),
   schedule: (from: string, to: string, cashierUserId?: string) =>
     apiJson<{ assignments: Assignment[] }>(`/owner/schedule?from=${from}&to=${to}${cashierUserId ? `&cashierUserId=${cashierUserId}` : ''}`),
   dayOffs: (from: string, to: string, cashierUserId?: string) =>

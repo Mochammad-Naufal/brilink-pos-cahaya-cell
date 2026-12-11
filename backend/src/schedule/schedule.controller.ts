@@ -61,6 +61,11 @@ export class ScheduleController {
     return this.schedule.cancelAssignment(actorOf(req), id);
   }
 
+  @Get('cashiers-overview')
+  cashiersOverview(@Req() req: Request) {
+    return this.schedule.cashiersOverview(actorOf(req));
+  }
+
   @Get('day-offs')
   dayOffs(@Query() query: Record<string, unknown>, @Req() req: Request) {
     return this.schedule.listDayOffs(actorOf(req), parseRange(query));

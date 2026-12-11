@@ -508,6 +508,28 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
     });
   });
 
+  describe('ringkasan kasir (tab Data Kasir)', () => {
+    it('menampilkan jadwal berikutnya, status hari ini, shift terakhir, dan jumlah transaksi', async () => {
+      const c = await newCashier(); const none = await newCashier(); const off = await newCashier();
+      await rawAssignment(c.id, '-10 minutes', '5 hours');
+      await ownerPost('day-offs', { cashierUserId: off.id, dates: [jakartaDate(0)], kind: 'CUTI' }).expect(201);
+      const body = (await ownerGet('cashiers-overview').expect(200)).body as { cashiers: { id: string; todayStatus: string; todayDayOff: string | null; next: { name: string } | null; lastShift: unknown; pendingReview: number; transactionCount: number; phone: string | null }[] };
+      const by = (id: string) => body.cashiers.find((x) => x.id === id)!;
+      expect(by(c.id)).toMatchObject({ todayStatus: 'WAITING', next: { name: 'Uji' }, lastShift: null, pendingReview: 0, transactionCount: 0 });
+      expect(by(none.id)).toMatchObject({ todayStatus: 'NO_SCHEDULE', next: null });
+      expect(by(off.id)).toMatchObject({ todayStatus: 'DAY_OFF', todayDayOff: 'CUTI' });
+      await c.open().expect(201);
+      const after = (await ownerGet('cashiers-overview').expect(200)).body.cashiers.find((x: { id: string }) => x.id === c.id);
+      expect(after.todayStatus).toBe('LATE');
+      expect(after.lastShift).toMatchObject({ status: 'OPEN', closeType: 'MANUAL' });
+    });
+
+    it('hanya Owner yang boleh melihat ringkasan kasir', async () => {
+      const c = await newCashier();
+      await request(http()).get('/api/v1/owner/cashiers-overview').set(as(c.token)).expect(403);
+    });
+  });
+
   it('jadwal kasir: layar kasir menerima jadwal 7 hari ke depan dan status boleh-absen', async () => {
     const c = await newCashier();
     await rawAssignment(c.id, '-10 minutes', '5 hours');

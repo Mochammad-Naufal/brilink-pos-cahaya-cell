@@ -313,6 +313,58 @@ export class ScheduleService {
     });
   }
 
+  /** Ringkasan per kasir untuk tab Data Kasir: jadwal berikutnya, status hari ini, shift terakhir, selisih belum ditinjau, jumlah transaksi. */
+  async cashiersOverview(actor: Actor) {
+    const outletId = await this.outletOf(this.db, actor.businessId);
+    const today = (await this.db.query<{ d: string }>(`SELECT (now() AT TIME ZONE timezone)::date::text d FROM outlets WHERE id = $1`, [outletId])).rows[0].d;
+    const [cashiers, todays, offs] = await Promise.all([
+      this.db.query<{
+        id: string; username: string; full_name: string; phone: string | null; account_status: 'ACTIVE' | 'INACTIVE' | 'LOCKED'; created_at: Date;
+        next_name: string | null; next_start: Date | null; next_end: Date | null;
+        last_opened: Date | null; last_closed: Date | null; last_status: 'OPEN' | 'CLOSED' | null; last_close_type: 'MANUAL' | 'AUTO' | null;
+        pending_review: number; tx_count: number;
+      }>(
+        `SELECT u.id, u.username, u.full_name, u.phone, u.account_status, u.created_at,
+                nx.name next_name, nx.start_at next_start, nx.end_at next_end,
+                ls.opened_at last_opened, ls.closed_at last_closed, ls.status last_status, ls.close_type last_close_type,
+                (SELECT count(*)::int FROM shifts s WHERE s.cashier_user_id = u.id AND s.status = 'CLOSED'
+                    AND (s.has_variance OR s.close_type = 'AUTO') AND s.owner_review_status <> 'RESOLVED') pending_review,
+                (SELECT count(*)::int FROM transactions t WHERE t.cashier_user_id = u.id AND t.status = 'POSTED') tx_count
+           FROM users u
+           LEFT JOIN LATERAL (SELECT a.name, a.start_at, a.end_at FROM shift_assignments a
+                               WHERE a.cashier_user_id = u.id AND a.cancelled_at IS NULL AND a.end_at > now() ORDER BY a.start_at LIMIT 1) nx ON true
+           LEFT JOIN LATERAL (SELECT s.opened_at, s.closed_at, s.status, s.close_type FROM shifts s
+                               WHERE s.cashier_user_id = u.id ORDER BY s.opened_at DESC LIMIT 1) ls ON true
+          WHERE u.business_id = $1 AND u.role = 'CASHIER'
+          ORDER BY (u.account_status = 'ACTIVE') DESC, u.full_name`,
+        [actor.businessId],
+      ),
+      this.db.query<AssignmentRow>(`${ASSIGNMENT_SELECT} WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.work_date = $2::date`, [actor.businessId, today]),
+      this.db.query<{ cashier_user_id: string; kind: DayOffRow['kind'] }>(`SELECT cashier_user_id, kind FROM day_offs WHERE business_id = $1 AND off_date = $2::date`, [actor.businessId, today]),
+    ]);
+    const rank: Record<AssignmentStatus, number> = { LATE: 5, PRESENT: 5, WAITING: 4, UPCOMING: 3, ABSENT: 2 };
+    const todayBy = new Map<string, AssignmentStatus>();
+    for (const r of todays.rows) {
+      const st = statusOf(r); const cur = todayBy.get(r.cashier_user_id);
+      if (!cur || rank[st] > rank[cur]) todayBy.set(r.cashier_user_id, st);
+    }
+    const offBy = new Map(offs.rows.map((o) => [o.cashier_user_id, o.kind]));
+    return {
+      today,
+      cashiers: cashiers.rows.map((c) => {
+        const st = todayBy.get(c.id);
+        const off = offBy.get(c.id);
+        return {
+          id: c.id, username: c.username, fullName: c.full_name, phone: c.phone, accountStatus: c.account_status, joinedAt: c.created_at,
+          next: c.next_name ? { name: c.next_name, startAt: c.next_start, endAt: c.next_end } : null,
+          todayStatus: st ?? (off ? 'DAY_OFF' : 'NO_SCHEDULE'), todayDayOff: off ?? null,
+          lastShift: c.last_opened ? { openedAt: c.last_opened, closedAt: c.last_closed, status: c.last_status, closeType: c.last_close_type } : null,
+          pendingReview: c.pending_review, transactionCount: c.tx_count,
+        };
+      }),
+    };
+  }
+
   /** Rekap absensi per kasir dan per penugasan pada rentang tanggal. Penugasan yang belum berakhir tidak dihitung "tidak hadir". */
   async attendance(actor: Actor, range: ScheduleRange) {
     const { assignments } = await this.schedule(actor, range);
