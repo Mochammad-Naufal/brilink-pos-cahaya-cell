@@ -1,4 +1,7 @@
 import { CashierDataTab } from '../../cashiers/CashierDataTab';
+import { CashierSummary, summarize } from '../../cashiers/CashierSummary';
+import { scheduleApi } from '../../schedule/scheduleApi';
+import { useLoad } from '../../settings/ui';
 import { ScheduleView } from '../../schedule/ScheduleView';
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
@@ -165,6 +168,14 @@ interface CashierManagementViewProps {
   isLoading?: boolean;
   navigationContext?: Record<string, string | number | boolean> | null;
 }
+
+/** Penanda untuk tab yang masih berisi data contoh. */
+const SoonNote: React.FC = () => (
+  <div role="note" className="fx-fade flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+    <span className="mt-0.5 rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-900">Segera</span>
+    <p className="leading-relaxed">Bagian ini belum terhubung ke data asli. Isi di bawah hanya contoh tampilan dan belum bisa dipakai untuk pekerjaan nyata.</p>
+  </div>
+);
 
 export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
   selectedOutletId = 'all',
@@ -563,7 +574,6 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
   const [selectedShiftForDetail, setSelectedShiftForDetail] = useState<ShiftRecord | null>(null);
   const [selectedAuditForAction, setSelectedAuditForAction] = useState<ShiftRecord | null>(null);
   const [selectedRequestForAction, setSelectedRequestForAction] = useState<CashierRequest | null>(null);
-  const [isAddCashierModalOpen, setIsAddCashierModalOpen] = useState(false);
   const [isResetPasswordModalOpen, setIsResetPasswordModalOpen] = useState<CashierAccount | null>(null);
 
   // Live Active Shifts Slider State
@@ -1256,180 +1266,6 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
     },
   ]);
 
-  // Form Tambah Kasir Baru State & Handlers
-  const [newCashierData, setNewCashierData] = useState<{
-    name: string;
-    phone: string;
-    email: string;
-    outletId: string;
-    outletName: string;
-    pin: string;
-    avatarUrl: string;
-    avatarSizeInfo?: string;
-  }>({
-    name: '',
-    phone: '',
-    email: '',
-    outletId: 'out-1',
-    outletName: 'Gerai 01 - Simpang Lima',
-    pin: '',
-    avatarUrl: '',
-    avatarSizeInfo: '',
-  });
-  const [showCashierPin, setShowCashierPin] = useState(false);
-
-  // Auto-generate ID Karyawan Kasir Baru
-  const nextCashierCode = useMemo(() => {
-    const maxNum = cashiers.reduce((max, c) => {
-      const num = parseInt(c.id.replace(/\D/g, ''), 10);
-      return isNaN(num) ? max : Math.max(max, num);
-    }, 0);
-    const nextNum = maxNum + 1;
-    return `KSR-${nextNum < 10 ? '00' : nextNum < 100 ? '0' : ''}${nextNum}`;
-  }, [cashiers]);
-
-  // Handle Photo Upload with Auto-compress to .webp
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const originalSizeKb = (file.size / 1024).toFixed(1);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const MAX_DIM = 400;
-        let width = img.width;
-        let height = img.height;
-
-        if (width > height) {
-          if (width > MAX_DIM) {
-            height = Math.round((height * MAX_DIM) / width);
-            width = MAX_DIM;
-          }
-        } else {
-          if (height > MAX_DIM) {
-            width = Math.round((width * MAX_DIM) / height);
-            height = MAX_DIM;
-          }
-        }
-
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, width, height);
-          // Compress into image/webp format
-          const webpDataUrl = canvas.toDataURL('image/webp', 0.82);
-          const head = 'data:image/webp;base64,';
-          const compressedBytes = Math.round(((webpDataUrl.length - head.length) * 3) / 4);
-          const compressedSizeKb = (compressedBytes / 1024).toFixed(1);
-
-          setNewCashierData((prev) => ({
-            ...prev,
-            avatarUrl: webpDataUrl,
-            avatarSizeInfo: `${compressedSizeKb} KB (.webp) - Hemat ${Math.max(0, Math.round((1 - compressedBytes / file.size) * 100))}%`,
-          }));
-          showToast(`Foto kasir berhasil dikompresi ke format .webp (${compressedSizeKb} KB)`);
-        }
-      };
-      img.src = event.target?.result as string;
-    };
-    reader.readAsDataURL(file);
-  };
-
-  // Handle Name Change & Auto-generate (nama kasir)@brilink.com
-  const handleNameChange = (nameVal: string) => {
-    const cleanPrefix = nameVal
-      .toLowerCase()
-      .trim()
-      .replace(/\s+/g, '')
-      .replace(/[^a-z0-9]/g, '');
-
-    const autoEmail = cleanPrefix ? `${cleanPrefix}@brilink.com` : '';
-    setNewCashierData((prev) => ({
-      ...prev,
-      name: nameVal,
-      email: autoEmail,
-    }));
-  };
-
-  // Generate Random 6-digit PIN
-  const handleGenerateRandomPin = () => {
-    const randomPin = Math.floor(100000 + Math.random() * 900000).toString();
-    setNewCashierData((prev) => ({ ...prev, pin: randomPin }));
-    setShowCashierPin(true);
-    showToast(`PIN acak ${randomPin} dibuat`);
-  };
-
-  // Submit New Cashier
-  const handleSaveCashier = () => {
-    if (!newCashierData.name.trim()) {
-      showToast('Nama lengkap kasir wajib diisi');
-      return;
-    }
-    if (newCashierData.pin.length < 6) {
-      showToast('PIN kasir harus 6 digit angka');
-      return;
-    }
-
-    const newId = nextCashierCode;
-    const nameParts = newCashierData.name.trim().split(' ');
-    const codePrefix =
-      nameParts.length > 1
-        ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase()
-        : nameParts[0].slice(0, 2).toUpperCase();
-    const newCode = `${codePrefix}-${cashiers.length + 1 < 10 ? '0' : ''}${cashiers.length + 1}`;
-
-    const createdCashier: CashierAccount = {
-      id: newId,
-      name: newCashierData.name.trim(),
-      nickname: nameParts[0],
-      code: newCode,
-      email: newCashierData.email || `${newCashierData.name.toLowerCase().replace(/\s+/g, '')}@brilink.com`,
-      phone: newCashierData.phone || '0812-3456-7890',
-      role: 'Kasir Reguler',
-      outletId: newCashierData.outletId,
-      outletName: newCashierData.outletName,
-      accountStatus: 'active',
-      todayStatus: 'not_started',
-      nextSchedule: 'Shift Pagi (07:00 - 15:00)',
-      lastShift: {
-        date: 'Baru Didaftarkan',
-        shiftName: 'Belum Ada Shift',
-        startTime: '-',
-        isUnclosed: false,
-      },
-      operationalIssueCount: 0,
-      unresolvedDiscrepancyCount: 0,
-      joinDate: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }),
-      avatarUrl:
-        newCashierData.avatarUrl ||
-        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
-      kpiPercentage: 100,
-      totalTxCount: 0,
-      totalTxAmount: 0,
-    };
-
-    setCashiers((prev) => [createdCashier, ...prev]);
-    setIsAddCashierModalOpen(false);
-    showToast(`Akun kasir ${createdCashier.name} (${createdCashier.id}) berhasil didaftarkan`);
-
-    // Reset Form
-    setNewCashierData({
-      name: '',
-      phone: '',
-      email: '',
-      outletId: 'out-1',
-      outletName: 'Gerai 01 - Simpang Lima',
-      pin: '',
-      avatarUrl: '',
-      avatarSizeInfo: '',
-    });
-    setShowCashierPin(false);
-  };
-
   // Mock Data: Shift Records (for Shift Monitoring & Closing Audit)
   const [shiftRecords, setShiftRecords] = useState<ShiftRecord[]>([
     {
@@ -1657,22 +1493,10 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
     });
   }, [requests, requestStatusFilter]);
 
-  // Computed KPI Summary
-  const kpiData = useMemo(() => {
-    const activeCount = cashiers.filter((c) => c.accountStatus === 'active').length;
-    const runningShifts = shiftRecords.filter((s) => s.status === 'running').length;
-    const pendingReviewCases = shiftRecords.filter(
-      (s) => s.status === 'unclosed' || s.status === 'discrepancy'
-    ).length;
-    const pendingRequests = requests.filter((r) => r.status === 'menunggu').length;
-
-    return {
-      activeCashiers: activeCount,
-      runningShifts,
-      pendingReviewCases,
-      pendingRequests,
-    };
-  }, [cashiers, shiftRecords, requests]);
+  // Ringkasan nyata dari data kasir (kartu di bagian atas dan lencana di hero)
+  const [summaryKey, setSummaryKey] = useState(0);
+  const overview = useLoad(() => scheduleApi.cashiersOverview(), summaryKey);
+  const summary = useMemo(() => (overview.data ? summarize(overview.data.cashiers) : null), [overview.data]);
 
   // Active running shifts across outlets (for the Live Shift widget slider)
   const activeRunningShifts = useMemo(() => {
@@ -2422,13 +2246,13 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
               {/* Segment 2: Kasir Aktif */}
               <div className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1 sm:py-0.5 text-[10px] sm:text-xs font-bold text-emerald-300 shrink-0 whitespace-nowrap bg-white/[0.08] sm:bg-transparent backdrop-blur-md sm:backdrop-blur-none border border-white/15 sm:border-0 rounded-full">
                 <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400" />
-                <span>{kpiData.activeCashiers} Kasir<span className="hidden sm:inline"> Aktif</span></span>
+                <span>{summary ? summary.active : '—'} Kasir<span className="hidden sm:inline"> Aktif</span></span>
               </div>
 
               {/* Segment 3: Shift Berjalan */}
               <div className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1 sm:py-0.5 text-[10px] sm:text-xs font-medium text-slate-300 shrink-0 whitespace-nowrap bg-white/[0.08] sm:bg-transparent backdrop-blur-md sm:backdrop-blur-none border border-white/15 sm:border-0 rounded-full">
                 <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400" />
-                <span>{kpiData.runningShifts} Shift<span className="hidden sm:inline"> Berjalan</span></span>
+                <span>{summary ? summary.running : '—'} Shift<span className="hidden sm:inline"> Berjalan</span></span>
               </div>
             </div>
 
@@ -2443,189 +2267,8 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
         </div>
       </section>
 
-      {/* 02. UNIFIED EXECUTIVE STATUS STRIP (KONSOLIDASI 4 METRIK KE DALAM 1 BILAH ELEGAN & HEMAT RUANG) */}
-      <div className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200/90 shadow-2xs overflow-hidden">
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x-0 sm:divide-x divide-slate-100">
-          {/* Segmen 1: Kasir Aktif */}
-          <div 
-            onClick={() => setActiveTab('cashiers')}
-            className="p-3.5 sm:p-4 hover:bg-slate-50/80 transition-all cursor-pointer group flex items-center justify-between gap-3"
-            title="Buka daftar akun kasir aktif"
-          >
-            <div className="min-w-0">
-              <span className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
-                <span>Kasir Aktif</span>
-              </span>
-              <div className="flex items-baseline gap-1.5 sm:gap-2 mt-1">
-                <span className="text-xl sm:text-2xl font-black text-[#001E36] tracking-tight tabular-nums">
-                  {kpiData.activeCashiers}
-                </span>
-                <span className="text-[10px] sm:text-[11px] text-slate-400 font-medium whitespace-nowrap truncate">
-                  3 dari 4 akun aktif
-                </span>
-              </div>
-            </div>
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-              <Users className="w-4 h-4" />
-            </div>
-          </div>
-
-          {/* Segmen 2: Shift Berjalan */}
-          <div 
-            onClick={() => {
-              setActiveTab('schedule');
-              setScheduleViewMode('monitoring');
-              setShiftStatusFilter('running');
-            }}
-            className="p-3.5 sm:p-4 hover:bg-slate-50/80 transition-all cursor-pointer group flex items-center justify-between gap-3"
-            title="Buka pengawasan shift yang sedang berjalan"
-          >
-            <div className="min-w-0">
-              <span className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse shrink-0"></span>
-                <span>Shift Berjalan</span>
-              </span>
-              <div className="flex items-baseline gap-1.5 sm:gap-2 mt-1">
-                <span className="text-xl sm:text-2xl font-black text-[#001E36] tracking-tight tabular-nums">
-                  {kpiData.runningShifts}
-                </span>
-                <span className="text-[10px] sm:text-[11px] text-slate-400 font-medium whitespace-nowrap truncate">
-                  Gerai aktif bertugas
-                </span>
-              </div>
-            </div>
-            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-              <Clock className="w-4 h-4" />
-            </div>
-          </div>
-
-          {/* Segmen 3: Perlu Ditinjau (Actionable - Selisih & Belum Tutup) */}
-          <div 
-            onClick={() => setActiveTab('closing')}
-            className="p-3.5 sm:p-4 hover:bg-rose-50/40 transition-all cursor-pointer group flex items-center justify-between gap-3"
-            title="Buka audit selisih kas dan shift belum ditutup"
-          >
-            <div className="min-w-0">
-              <span className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-bold text-rose-600 uppercase tracking-wider whitespace-nowrap">
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
-                <span>Perlu Ditinjau</span>
-              </span>
-              <div className="flex items-baseline gap-1.5 sm:gap-2 mt-1">
-                <span className="text-xl sm:text-2xl font-black text-rose-600 tracking-tight tabular-nums">
-                  {kpiData.pendingReviewCases}
-                </span>
-                <span className="text-[10px] sm:text-[11px] text-rose-600/80 font-medium whitespace-nowrap truncate">
-                  1 selisih & 1 belum tutup
-                </span>
-              </div>
-            </div>
-            <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-              <AlertTriangle className="w-4 h-4" />
-            </div>
-          </div>
-
-          {/* Segmen 4: Permintaan Izin / Shift */}
-          <div 
-            onClick={() => setActiveTab('requests')}
-            className="p-3.5 sm:p-4 hover:bg-orange-50/40 transition-all cursor-pointer group flex items-center justify-between gap-3"
-            title="Buka antrean permohonan izin dan pergantian shift"
-          >
-            <div className="min-w-0">
-              <span className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-bold text-[#FF6600] uppercase tracking-wider whitespace-nowrap">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#FF6600] shrink-0"></span>
-                <span>Permintaan Izin</span>
-              </span>
-              <div className="flex items-baseline gap-1.5 sm:gap-2 mt-1">
-                <span className="text-xl sm:text-2xl font-black text-[#001E36] tracking-tight tabular-nums">
-                  {kpiData.pendingRequests}
-                </span>
-                <span className="text-[10px] sm:text-[11px] text-amber-700/80 font-medium whitespace-nowrap truncate">
-                  Tukar shift menunggu
-                </span>
-              </div>
-            </div>
-            <div className="w-8 h-8 rounded-xl bg-orange-50 text-[#FF6600] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-              <UserCheck className="w-4 h-4" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 03. PERINGATAN PRIORITAS (Shift belum ditutup & selisih perlu ditinjau) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Peringatan 1: Shift Belum Ditutup */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-br from-amber-50/90 to-orange-50/50 border border-amber-200/90 flex flex-col justify-between shadow-2xs">
-          <div className="flex items-start gap-3.5 mb-3">
-            <div className="w-9 h-9 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm shadow-amber-500/20">
-              <Clock className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-amber-700 bg-amber-100/80 px-2 py-0.5 rounded-md">
-                  Peringatan Shift
-                </span>
-                <span className="text-xs text-amber-600 font-medium">Terlambat +14 Jam</span>
-              </div>
-              <h4 className="text-sm font-black text-[#001E36] mt-1">
-                Shift Malam Belum Ditutup — Dewi Lestari
-              </h4>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                Kasir keluar (*logout*) tanpa rekonsiliasi kas fisik di Gerai 02. Shift sebelumnya masih terbuka secara administratif.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-amber-200/60">
-            <button
-              type="button"
-              onClick={() => {
-                const shift = shiftRecords.find((s) => s.id === 'SHF-20261010-02');
-                if (shift) setSelectedAuditForAction(shift);
-              }}
-              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <FileCheck2 className="w-3.5 h-3.5" />
-              <span>Periksa Shift</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Peringatan 2: Selisih Kas Perlu Ditinjau */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-br from-rose-50/90 to-red-50/50 border border-rose-200/90 flex flex-col justify-between shadow-2xs">
-          <div className="flex items-start gap-3.5 mb-3">
-            <div className="w-9 h-9 rounded-2xl bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-rose-600/20">
-              <AlertTriangle className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-rose-700 bg-rose-100/80 px-2 py-0.5 rounded-md">
-                  Selisih Kas Fisik
-                </span>
-                <span className="text-xs font-bold text-rose-600 font-mono">-Rp 150.000</span>
-              </div>
-              <h4 className="text-sm font-black text-[#001E36] mt-1">
-                Selisih Kas Perlu Ditinjau — Budi Santoso
-              </h4>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                Shift Sore 09 Okt di Gerai 01: Kas Fisik Rp 4.850.000 vs Sistem Rp 5.000.000. Alasan: Salah hitung uang kembalian saat jam sibuk.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-rose-200/60">
-            <button
-              type="button"
-              onClick={() => {
-                const shift = shiftRecords.find((s) => s.id === 'SHF-20261009-03');
-                if (shift) setSelectedAuditForAction(shift);
-              }}
-              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>Tinjau Selisih</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      {/* 02. RINGKASAN KASIR (data nyata dari /owner/cashiers-overview) */}
+      <CashierSummary list={overview.data?.cashiers ?? null} error={overview.error} onOpenTab={setActiveTab} />
 
       {/* 04. NAVIGASI INTERNAL (5 TAB UTAMA) */}
       <div className="bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs overflow-x-auto scrollbar-none">
@@ -2633,8 +2276,8 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
           {[
             { id: 'cashiers', label: '1. Data Kasir', icon: Users },
             { id: 'schedule', label: '2. Jadwal dan Absensi', icon: CalendarRange },
-            { id: 'requests', label: '3. Permintaan Kasir', icon: UserCheck, badge: kpiData.pendingRequests, badgeColor: 'orange' },
-            { id: 'closing', label: '4. Penutupan dan Selisih Kas', icon: ShieldAlert, badge: kpiData.pendingReviewCases, badgeColor: 'rose' },
+            { id: 'requests', label: '3. Permintaan Kasir', icon: UserCheck, soon: true },
+            { id: 'closing', label: '4. Penutupan dan Selisih Kas', icon: ShieldAlert, soon: true },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -2651,20 +2294,8 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
               >
                 <Icon className={`w-4 h-4 ${isActive ? 'text-[#FF6600]' : 'text-slate-400'}`} />
                 <span>{tab.label}</span>
-                {tab.badge !== undefined && (
-                  <span
-                    className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
-                      isActive
-                        ? 'bg-white/20 text-white'
-                        : tab.badgeColor === 'rose'
-                        ? 'bg-rose-100 text-rose-700'
-                        : tab.badgeColor === 'orange'
-                        ? 'bg-orange-100 text-orange-700'
-                        : 'bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    {tab.badge}
-                  </span>
+                {'soon' in tab && tab.soon && (
+                  <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'}`}>Segera</span>
                 )}
               </button>
             );
@@ -2675,12 +2306,13 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
       {/* 05. KONTEN TAB TERPILIH */}
 
       {/* TAB 1: DATA KASIR (data nyata) */}
-      {activeTab === 'cashiers' && <CashierDataTab />}
+      {activeTab === 'cashiers' && <CashierDataTab onChanged={() => setSummaryKey((n) => n + 1)} />}
 
       {/* TAB 3: JADWAL DAN SHIFT (data nyata, sama dengan menu Jadwal & Absensi) */}
       {activeTab === 'schedule' && <ScheduleView />}
 
-      {/* TAB 4: PERMINTAAN KASIR */}
+      {/* TAB 3: PERMINTAAN KASIR (belum memakai data nyata) */}
+      {activeTab === 'requests' && <SoonNote />}
       {activeTab === 'requests' && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-2xs overflow-hidden animate-in fade-in duration-200">
           {/* Header & Filter Bar */}
@@ -2905,6 +2537,7 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
       )}
 
       {/* TAB 5: PENUTUPAN DAN SELISIH KAS */}
+      {activeTab === 'closing' && <SoonNote />}
       {activeTab === 'closing' && (
         <div className="space-y-6 animate-in fade-in duration-200">
           {/* Rumus Konsisten Selisih Kas Banner */}

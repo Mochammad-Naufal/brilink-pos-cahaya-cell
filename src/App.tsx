@@ -525,14 +525,11 @@ export default function App() {
                 isLoading={loading}
               />
             ) : activeNav === 'cashiers' ? (
-              <>
-                <SampleDataNotice />
-                <CashierManagementView
-                  selectedOutletId={selectedOutletId}
-                  outlets={outlets}
-                  navigationContext={navigationContext}
-                />
-              </>
+              <CashierManagementView
+                selectedOutletId={selectedOutletId}
+                outlets={outlets}
+                navigationContext={navigationContext}
+              />
             ) : !data.overview ? (
               <p className="text-sm text-slate-500">{loading ? 'Memuat data…' : 'Data belum tersedia.'}</p>
             ) : (

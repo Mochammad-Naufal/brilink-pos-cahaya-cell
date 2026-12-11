@@ -108,13 +108,13 @@ function PasswordPanel({ result, photoFailed, onClose }: { result: CashierWithPa
   );
 }
 
-export function CashierDataTab() {
+export function CashierDataTab({ onChanged }: { onChanged?: () => void } = {}) {
   const [stamp, setStamp] = useState(0);
   const { data, error } = useLoad(() => scheduleApi.cashiersOverview(), stamp);
   const [panel, setPanel] = useState<null | 'add' | { result: CashierWithPassword; photoFailed: boolean }>(null);
   const [photoFor, setPhotoFor] = useState<CashierOverview | null>(null);
   const list = data?.cashiers ?? [];
-  const closePanel = () => { setPanel(null); setStamp((n) => n + 1); };
+  const closePanel = () => { setPanel(null); setStamp((n) => n + 1); onChanged?.(); };
 
   return (
     <div className="fx-fade space-y-4">
