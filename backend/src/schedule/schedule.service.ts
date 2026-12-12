@@ -543,4 +543,27 @@ export class ScheduleService {
       items,
     };
   }
+
+  /** Kalender kasir sendiri untuk satu bulan (YYYY-MM): jadwal beserta statusnya dan hari libur. Rentang: 3 bulan ke belakang sampai 3 bulan ke depan. */
+  async myCalendar(userId: string, month: string) {
+    const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
+    if (!m) throw appError(400, 'INVALID_MONTH', 'Bulan tidak valid. Gunakan format TTTT-BB.');
+    const nowJkt = new Date(Date.now() + 7 * 3_600_000);
+    const idx = Number(m[1]) * 12 + Number(m[2]) - 1;
+    const cur = nowJkt.getUTCFullYear() * 12 + nowJkt.getUTCMonth();
+    if (idx < cur - 3 || idx > cur + 3) throw appError(400, 'MONTH_OUT_OF_RANGE', 'Kalender hanya tersedia 3 bulan ke belakang dan 3 bulan ke depan.');
+    const first = `${month}-01`;
+    const { rows } = await this.db.query<AssignmentRow>(
+      `${ASSIGNMENT_SELECT}
+        WHERE a.cashier_user_id = $1 AND a.cancelled_at IS NULL AND a.work_date >= $2::date AND a.work_date < ($2::date + interval '1 month')
+        ORDER BY a.start_at`,
+      [userId, first],
+    );
+    const offs = await this.db.query<{ off_date: string; kind: DayOffRow['kind']; note: string | null }>(
+      `SELECT off_date::text off_date, kind, note FROM day_offs
+        WHERE cashier_user_id = $1 AND off_date >= $2::date AND off_date < ($2::date + interval '1 month') ORDER BY off_date`,
+      [userId, first],
+    );
+    return { month, assignments: rows.map(present), dayOffs: offs.rows.map((r) => ({ date: r.off_date, kind: r.kind, note: r.note })) };
+  }
 }

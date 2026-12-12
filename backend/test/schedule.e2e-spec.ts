@@ -57,6 +57,7 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
       open: () => request(http()).post('/api/v1/cashier/shift/open').set(as(token)),
       shift: () => request(http()).get('/api/v1/cashier/shift').set(as(token)),
       schedule: () => request(http()).get('/api/v1/cashier/schedule').set(as(token)),
+      calendar: (q = '') => request(http()).get(`/api/v1/cashier/calendar${q}`).set(as(token)),
       attendance: (q = '') => request(http()).get(`/api/v1/cashier/attendance${q}`).set(as(token)),
       trx: (body: object) => request(http()).post('/api/v1/cashier/transactions').set(as(token)).send({ idempotencyKey: randomUUID(), ...body }),
     };
@@ -658,5 +659,29 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
 
     await request(http()).get('/api/v1/cashier/attendance').set(as(owner)).expect(403);
     await request(http()).get('/api/v1/cashier/attendance').expect(401);
+  });
+
+  it('kalender kasir: jadwal dan libur satu bulan, hanya milik sendiri, rentang dan format divalidasi', async () => {
+    const c = await newCashier();
+    const other = await newCashier();
+    const today = jakartaDate(0);
+    const month = today.slice(0, 7);
+    await rawAssignment(c.id, '-5 hours', '-1 hour'); // hari ini, lewat tanpa absen
+    await rawAssignment(other.id, '-5 hours', '-1 hour');
+    const offDay = jakartaDate(3);
+    await ownerPost('day-offs', { cashierUserId: c.id, dates: [offDay], kind: 'CUTI', note: 'Acara keluarga' }).expect(201);
+
+    const cal = (await c.calendar(`?month=${month}`).expect(200)).body;
+    expect(cal.month).toBe(month);
+    expect(cal.assignments.length).toBeGreaterThanOrEqual(1);
+    expect(cal.assignments.every((a: { cashierUserId: string }) => a.cashierUserId === c.id)).toBe(true);
+    expect(cal.assignments.some((a: { status: string }) => a.status === 'ABSENT')).toBe(true);
+    if (offDay.startsWith(month)) expect(cal.dayOffs).toEqual([{ date: offDay, kind: 'CUTI', note: 'Acara keluarga' }]);
+
+    expect((await c.calendar('?month=2020-01').expect(400)).body.code).toBe('MONTH_OUT_OF_RANGE');
+    expect((await c.calendar('?month=desember').expect(400)).body.code).toBe('INVALID_MONTH');
+    expect((await c.calendar().expect(400)).body.code).toBe('INVALID_MONTH');
+    await request(http()).get(`/api/v1/cashier/calendar?month=${month}`).set(as(owner)).expect(403);
+    await request(http()).get(`/api/v1/cashier/calendar?month=${month}`).expect(401);
   });
 });

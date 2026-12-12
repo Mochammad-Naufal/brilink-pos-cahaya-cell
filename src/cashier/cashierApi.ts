@@ -24,6 +24,11 @@ export interface MySchedule {
   /** Libur, cuti, sakit, atau izin dari hari ini sampai 7 hari ke depan. */
   dayOffs: { date: string; kind: DayOffKind; note: string | null }[];
 }
+export interface MyCalendar {
+  month: string;
+  assignments: Assignment[];
+  dayOffs: { date: string; kind: DayOffKind; note: string | null }[];
+}
 export interface MyAttendance {
   days: number;
   summary: { present: number; late: number; absent: number };
@@ -66,6 +71,7 @@ export interface CloseResult {
 export const cashierApi = {
   shift: () => apiJson<ShiftState>('/cashier/shift'),
   schedule: () => apiJson<MySchedule>('/cashier/schedule'),
+  calendar: (month: string) => apiJson<MyCalendar>(`/cashier/calendar?month=${month}`),
   attendance: (days = 30) => apiJson<MyAttendance>(`/cashier/attendance?days=${days}`),
   openShift: () => apiJson<ShiftState>('/cashier/shift/open', { method: 'POST' }),
   options: () => apiJson<CashierOptions>('/cashier/options'),

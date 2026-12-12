@@ -28,6 +28,11 @@ export class OperationsController {
     return this.schedule.mySchedule(actorOf(req).userId);
   }
 
+  @Get('calendar')
+  myCalendar(@Query('month') month: string | undefined, @Req() req: Request) {
+    return this.schedule.myCalendar(actorOf(req).userId, month ?? '');
+  }
+
   @Get('attendance')
   myAttendance(@Query('days') days: string | undefined, @Req() req: Request) {
     return this.schedule.myAttendance(actorOf(req).userId, days ? Number(days) : 30);
