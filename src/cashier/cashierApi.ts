@@ -26,7 +26,7 @@ export interface CashierOptions {
   cashSources: { source: 'OWN_DRAWER' | 'MAIN_CASH'; accountId: string; name: string; balance: number }[];
 }
 export interface TransactionView {
-  id: string; code: string; serviceName: string; principalAmount: number; actualFee: number; standardFee: number;
+  id: string; code: string; serviceName: string; principalAmount: number; actualFee: number; standardFee: number; systemFee: number; agentShare: number;
   isSpecialFee: boolean; specialFeeNote: string | null; feePaymentMethod: 'CASH' | 'TRANSFER' | null;
   principalAccountName: string; customerName: string | null; refNumber: string | null;
   status: 'POSTED' | 'REVERSED'; occurredAt: string;

@@ -25,6 +25,8 @@ interface TierRow {
   min_amount: string;
   max_amount: string | null;
   fee_amount: string;
+  system_fee: string;
+  agent_share: string;
 }
 
 const toTier = (t: TierRow) => ({
@@ -32,6 +34,8 @@ const toTier = (t: TierRow) => ({
   minAmount: Number(t.min_amount),
   maxAmount: t.max_amount === null ? null : Number(t.max_amount),
   feeAmount: Number(t.fee_amount),
+  systemFee: Number(t.system_fee),
+  agentShare: Number(t.agent_share),
 });
 const toService = (s: ServiceRow, tiers: TierRow[]) => ({
   id: s.id,
@@ -78,9 +82,9 @@ export class ServicesService {
   private async insertTiers(db: Queryable, serviceId: string, tiers: FeeTierDto[], userId: string) {
     for (const t of tiers) {
       await db.query(
-        `INSERT INTO service_fee_tiers (service_type_id, min_amount, max_amount, fee_amount, created_by_user_id)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [serviceId, t.minAmount, t.maxAmount, t.feeAmount, userId],
+        `INSERT INTO service_fee_tiers (service_type_id, min_amount, max_amount, fee_amount, system_fee, agent_share, created_by_user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [serviceId, t.minAmount, t.maxAmount, t.feeAmount, t.systemFee, t.agentShare, userId],
       );
     }
   }
@@ -92,7 +96,7 @@ export class ServicesService {
       [businessId, id ?? null],
     );
     const { rows: tiers } = await db.query<TierRow>(
-      `SELECT t.id, t.service_type_id, t.min_amount, t.max_amount, t.fee_amount
+      `SELECT t.id, t.service_type_id, t.min_amount, t.max_amount, t.fee_amount, t.system_fee, t.agent_share
          FROM service_fee_tiers t JOIN service_types s ON s.id = t.service_type_id
         WHERE s.business_id = $1 AND t.valid_to IS NULL ORDER BY t.min_amount`,
       [businessId],
@@ -164,7 +168,7 @@ export class ServicesService {
       const [before] = await this.load(tx, actor.businessId, id);
       const same =
         before.tiers.length === tiers.length &&
-        before.tiers.every((t, i) => t.minAmount === tiers[i].minAmount && t.maxAmount === tiers[i].maxAmount && t.feeAmount === tiers[i].feeAmount);
+        before.tiers.every((t, i) => t.minAmount === tiers[i].minAmount && t.maxAmount === tiers[i].maxAmount && t.feeAmount === tiers[i].feeAmount && t.systemFee === tiers[i].systemFee && t.agentShare === tiers[i].agentShare);
       if (same) return before;
       await tx.query(`UPDATE service_fee_tiers SET valid_to = now() WHERE service_type_id = $1 AND valid_to IS NULL`, [id]);
       await this.insertTiers(tx, id, tiers, actor.userId);

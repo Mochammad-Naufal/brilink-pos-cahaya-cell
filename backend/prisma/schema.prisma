@@ -110,6 +110,7 @@ enum JournalSource {
   ACCOUNT_TRANSFER_REVERSAL
   SHIFT_VARIANCE
   MANUAL_ADJUSTMENT
+  COMMISSION_SETTLEMENT
 }
 
 enum EntrySide {
@@ -150,6 +151,7 @@ model Business {
   documentCounters   DocumentCounter[]
 
   @@map("businesses")
+  commissionSettlements CommissionSettlement[]
 }
 
 model Outlet {
@@ -228,6 +230,7 @@ model User {
 
   @@index([businessId, role, accountStatus])
   @@map("users")
+  commissionSettlements CommissionSettlement[]
 }
 
 model UserSession {
@@ -310,6 +313,7 @@ model OperationalAccount {
   @@unique([businessId, name])
   @@index([businessId, category, isActive])
   @@map("operational_accounts")
+  commissionSettlements CommissionSettlement[]
 }
 
 model JournalEntry {
@@ -346,6 +350,7 @@ model JournalEntry {
   @@index([sourceType, sourceId])
   @@index([businessId, entryDate])
   @@map("journal_entries")
+  commissionSettlements CommissionSettlement[]
 }
 
 /// Buku besar: hanya boleh ditambah (append-only), dijaga trigger di SQL migrasi.
@@ -411,7 +416,12 @@ model ServiceFeeTier {
   minAmount       BigInt    @map("min_amount")
   /// Batas atas (inklusif); null = tanpa batas atas.
   maxAmount       BigInt?   @map("max_amount")
+  /// Fee luar (jasa agen, tunai dari nasabah).
   feeAmount       BigInt    @map("fee_amount")
+  /// Fee dalam: admin sistem BRI.
+  systemFee       BigInt    @default(0) @map("system_fee")
+  /// Bagian agen dari fee dalam (sisanya bagian BRI).
+  agentShare      BigInt    @default(0) @map("agent_share")
   validFrom       DateTime  @default(now()) @map("valid_from") @db.Timestamptz(6)
   /// null = jenjang yang masih berlaku.
   validTo         DateTime? @map("valid_to") @db.Timestamptz(6)
@@ -509,6 +519,9 @@ model Transaction {
   /// Fee standar saat transaksi dibuat (snapshot dari jenjang fee).
   standardFee               BigInt            @map("standard_fee")
   actualFee                 BigInt            @map("actual_fee")
+  /// Snapshot fee dalam dan bagian agen saat transaksi dibuat.
+  systemFee                 BigInt            @default(0) @map("system_fee")
+  agentShare                BigInt            @default(0) @map("agent_share")
   /// true bila fee berbeda dari standar (termasuk Rp0); catatan wajib.
   isSpecialFee              Boolean           @default(false) @map("is_special_fee")
   specialFeeNote            String?           @map("special_fee_note")
@@ -740,4 +753,25 @@ model UserPhoto {
   updatedBy User @relation("PhotoUpdater", fields: [updatedByUserId], references: [id])
 
   @@map("user_photos")
+}
+
+/// Pencairan komisi fee dalam dari BRI ke rekening agen (komisi diakumulasi lalu cair berkala).
+model CommissionSettlement {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId      String   @map("business_id") @db.Uuid
+  accountId       String   @map("account_id") @db.Uuid
+  amount          BigInt
+  settledOn       DateTime @map("settled_on") @db.Date
+  note            String?
+  journalEntryId  String   @map("journal_entry_id") @db.Uuid
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business     Business           @relation(fields: [businessId], references: [id])
+  account      OperationalAccount @relation(fields: [accountId], references: [id])
+  journalEntry JournalEntry       @relation(fields: [journalEntryId], references: [id])
+  createdBy    User               @relation(fields: [createdByUserId], references: [id])
+
+  @@index([businessId, settledOn])
+  @@map("commission_settlements")
 }

@@ -1,7 +1,12 @@
 import { apiJson } from '../auth/api.ts';
 
 export type FundFlow = 'CASH_IN_ACCOUNT_OUT' | 'ACCOUNT_IN_CASH_OUT';
-export interface FeeTier { minAmount: number; maxAmount: number | null; feeAmount: number }
+/** feeAmount = fee luar (jasa agen, tunai dari nasabah); systemFee = fee dalam (admin sistem BRI); agentShare = bagian agen dari fee dalam. */
+export interface FeeTier { minAmount: number; maxAmount: number | null; feeAmount: number; systemFee: number; agentShare: number }
+export interface CommissionOverview {
+  accrued: number; settled: number; pending: number;
+  settlements: { id: string; amount: number; settledOn: string; note: string | null; accountName: string; createdAt: string }[];
+}
 export interface ServiceItem {
   id: string; code: string; name: string; fundFlow: FundFlow;
   feeFollowsPrincipalAccount: boolean; isActive: boolean; tiers: FeeTier[];
@@ -26,6 +31,10 @@ export const settingsApi = {
     apiJson<ServiceItem>(`/settings/services/${id}`, { method: 'PATCH', body: b }),
   replaceTiers: (id: string, tiers: FeeTier[]) =>
     apiJson<ServiceItem>(`/settings/services/${id}/fee-tiers`, { method: 'PUT', body: { tiers } }),
+
+  commission: () => apiJson<CommissionOverview>('/settings/commission'),
+  settleCommission: (b: { amount: number; accountId: string; settledOn?: string; note?: string }) =>
+    apiJson<{ id: string; pendingAfter: number }>('/settings/commission/settle', { method: 'POST', body: b }),
 
   accounts: () => apiJson<AccountItem[]>('/settings/accounts'),
   createAccount: (b: { category: 'BANK_ACCOUNT' | 'DIGITAL_ACCOUNT'; name: string; institutionName?: string; openingBalance: number }) =>

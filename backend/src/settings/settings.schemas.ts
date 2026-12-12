@@ -4,12 +4,27 @@ import { z } from 'zod';
 const rupiah = z.number().int('Nominal harus bilangan bulat').min(0, 'Nominal tidak boleh negatif').max(10_000_000_000_000, 'Nominal terlalu besar');
 const name = (label: string) => z.string().trim().min(2, `${label} minimal 2 karakter`).max(80, `${label} maksimal 80 karakter`);
 
-export const feeTierSchema = z.strictObject({
-  minAmount: rupiah,
-  maxAmount: rupiah.nullable(),
-  feeAmount: rupiah,
-});
+export const feeTierSchema = z
+  .strictObject({
+    minAmount: rupiah,
+    maxAmount: rupiah.nullable(),
+    /** Fee luar: tarif jasa agen, dibayar tunai oleh nasabah. */
+    feeAmount: rupiah,
+    /** Fee dalam: admin sistem BRI. */
+    systemFee: rupiah.default(0),
+    /** Bagian agen dari fee dalam (sisanya milik BRI). */
+    agentShare: rupiah.default(0),
+  })
+  .refine((t) => t.agentShare <= t.systemFee, { path: ['agentShare'], message: 'Bagian agen tidak boleh lebih besar dari fee dalam' });
 export type FeeTierDto = z.infer<typeof feeTierSchema>;
+
+export const settleCommissionSchema = z.strictObject({
+  amount: rupiah.min(1, 'Nominal harus lebih dari 0'),
+  accountId: z.uuid('Rekening tidak valid'),
+  settledOn: z.iso.date('Tanggal tidak valid').optional(),
+  note: z.string().trim().max(200).optional(),
+});
+export type SettleCommissionDto = z.infer<typeof settleCommissionSchema>;
 
 export const feeTiersSchema = z.strictObject({
   tiers: z.array(feeTierSchema).min(1, 'Minimal satu jenjang fee').max(30, 'Maksimal 30 jenjang'),

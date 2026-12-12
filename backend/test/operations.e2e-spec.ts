@@ -113,6 +113,69 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
     });
   });
 
+  // ───────────── Fee dalam dan komisi BRI ─────────────
+  describe('fee dalam, bagian agen, dan pencairan komisi', () => {
+    const pending = async () => (await request(http()).get('/api/v1/settings/commission').set(as(owner)).expect(200)).body.pending as number;
+
+    it('bagian agen diakui sebagai pendapatan dan menunggu cair; fee luar tetap masuk laci; jurnal seimbang', async () => {
+      const svc = (await request(http()).post('/api/v1/settings/services').set(as(owner)).send({
+        name: `Transfer BRI ${rand()}`, fundFlow: 'CASH_IN_ACCOUNT_OUT',
+        tiers: [{ minAmount: 0, maxAmount: null, feeAmount: 2_000, systemFee: 6_500, agentShare: 3_250 }],
+      }).expect(201)).body;
+      expect(svc.tiers[0]).toMatchObject({ feeAmount: 2_000, systemFee: 6_500, agentShare: 3_250 });
+      const before = await pending();
+      const c = await newCashier(0);
+      const bank = await newBank(5_000_000);
+      await c.open().expect(201);
+      const res = await c.trx({ serviceId: svc.id, principalAccountId: bank, principalAmount: 300_000, feePaymentMethod: 'CASH' }).expect(201);
+      expect(res.body.transaction).toMatchObject({ actualFee: 2_000, systemFee: 6_500, agentShare: 3_250 });
+      expect(await bal(c.drawerId)).toBe(302_000); // pokok + fee luar tunai; bagian agen belum berupa uang
+      expect(await bal(bank)).toBe(4_700_000);
+      expect(await pending()).toBe(before + 3_250);
+      const { rows } = await pool.query(
+        `SELECT c.code, l.side, l.amount::int amount FROM transactions t JOIN ledger_entries l ON l.journal_entry_id = t.journal_entry_id
+           JOIN chart_of_accounts c ON c.id = l.coa_account_id WHERE t.id = $1 AND c.code IN ('1301', '4101', '4102') ORDER BY c.code`,
+        [res.body.transaction.id],
+      );
+      expect(rows).toEqual([
+        { code: '1301', side: 'DEBIT', amount: 3_250 },
+        { code: '4101', side: 'CREDIT', amount: 2_000 },
+        { code: '4102', side: 'CREDIT', amount: 3_250 },
+      ]);
+    });
+
+    it('layanan tanpa fee dalam tidak membuat komisi menunggu cair', async () => {
+      const before = await pending();
+      const c = await newCashier(0);
+      const bank = await newBank(1_000_000);
+      await c.open().expect(201);
+      await c.trx(transfer(bank)).expect(201);
+      expect(await pending()).toBe(before);
+    });
+
+    it('pengaturan: bagian agen tidak boleh melebihi fee dalam; Owner mencatat pencairan; tidak boleh melebihi yang menunggu', async () => {
+      const bad = await request(http()).post('/api/v1/settings/services').set(as(owner)).send({
+        name: `Salah ${rand()}`, fundFlow: 'CASH_IN_ACCOUNT_OUT', tiers: [{ minAmount: 0, maxAmount: null, feeAmount: 1_000, systemFee: 1_000, agentShare: 2_000 }],
+      });
+      expect(bad.status).toBe(400);
+
+      const p = await pending();
+      expect(p).toBeGreaterThan(0);
+      const bank = await newBank(0);
+      const settle = (amount: number, accountId = bank) => request(http()).post('/api/v1/settings/commission/settle').set(as(owner)).send({ amount, accountId, note: 'Cair Desember' });
+      expect((await settle(p + 1).expect(409)).body.code).toBe('EXCEEDS_PENDING');
+      await settle(1_000).expect(201);
+      expect(await bal(bank)).toBe(1_000);
+      expect(await pending()).toBe(p - 1_000);
+      const ov = (await request(http()).get('/api/v1/settings/commission').set(as(owner)).expect(200)).body;
+      expect(ov.settlements[0]).toMatchObject({ amount: 1_000, note: 'Cair Desember' });
+      const drawer = (await pool.query(`SELECT id FROM operational_accounts WHERE category = 'CASH_DRAWER' LIMIT 1`)).rows[0].id;
+      expect((await settle(100, drawer).expect(400)).body.code).toBe('INVALID_ACCOUNT');
+      const cashierTok = (await newCashier(0)).token;
+      await request(http()).get('/api/v1/settings/commission').set(as(cashierTok)).expect(403);
+    });
+  });
+
   // ───────────── Transaksi ─────────────
   describe('mencatat transaksi', () => {
     it('transfer, fee tunai: kas +pokok +fee, rekening -pokok, pendapatan fee, jurnal seimbang', async () => {

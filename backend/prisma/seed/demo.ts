@@ -30,7 +30,7 @@ async function upsertService(
   db: Db,
   businessId: string,
   ownerId: string,
-  svc: { code: string; name: string; flow: string; feeFollows: boolean; sort: number; tiers: Array<[number, number | null, number]> },
+  svc: { code: string; name: string; flow: string; feeFollows: boolean; sort: number; tiers: Array<[number, number | null, number, number?, number?]> },
 ): Promise<void> {
   const { rows } = await db.query<{ id: string }>(
     `INSERT INTO service_types (business_id, code, name, fund_flow, fee_follows_principal_account, sort_order, updated_at)
@@ -41,11 +41,11 @@ async function upsertService(
   const serviceId = rows[0].id;
   const has = await db.query('SELECT 1 FROM service_fee_tiers WHERE service_type_id = $1', [serviceId]);
   if ((has.rowCount ?? 0) > 0) return;
-  for (const [min, max, fee] of svc.tiers) {
+  for (const [min, max, fee, sysFee = 0, share = 0] of svc.tiers) {
     await db.query(
-      `INSERT INTO service_fee_tiers (service_type_id, min_amount, max_amount, fee_amount, created_by_user_id)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [serviceId, min, max, fee, ownerId],
+      `INSERT INTO service_fee_tiers (service_type_id, min_amount, max_amount, fee_amount, system_fee, agent_share, created_by_user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [serviceId, min, max, fee, sysFee, share, ownerId],
     );
   }
 }
@@ -92,15 +92,15 @@ await withTransaction(async (db) => {
 
   await upsertService(db, businessId, ownerId, {
     code: 'TARIK_TUNAI', name: 'Tarik Tunai', flow: 'ACCOUNT_IN_CASH_OUT', feeFollows: true, sort: 1,
-    tiers: [[0, 500_000, 5_000], [500_001, 1_000_000, 7_500], [1_000_001, null, 10_000]],
+    tiers: [[0, 500_000, 2_000, 3_000, 1_500], [500_001, 1_000_000, 3_000, 5_000, 2_500], [1_000_001, null, 5_000, 5_000, 2_500]],
   });
   await upsertService(db, businessId, ownerId, {
     code: 'TRANSFER', name: 'Transfer Antar Bank', flow: 'CASH_IN_ACCOUNT_OUT', feeFollows: false, sort: 2,
-    tiers: [[0, 500_000, 5_000], [500_001, 1_000_000, 6_500], [1_000_001, null, 10_000]],
+    tiers: [[0, 500_000, 2_000, 6_500, 3_250], [500_001, 1_000_000, 3_000, 6_500, 3_250], [1_000_001, null, 5_000, 6_500, 3_250]],
   });
   await upsertService(db, businessId, ownerId, {
     code: 'TOPUP_EWALLET', name: 'Top Up E-Wallet', flow: 'CASH_IN_ACCOUNT_OUT', feeFollows: false, sort: 3,
-    tiers: [[0, null, 2_500]],
+    tiers: [[0, null, 2_500, 0, 0]],
   });
   // Template shift sesuai jam kerja Cahaya Cell (di produksi Owner membuatnya sendiri lewat halaman Jadwal & Absensi)
   for (const [name, start, end] of [['Shift 1', '07:00', '14:00'], ['Shift 2', '14:00', '21:00']] as const) {

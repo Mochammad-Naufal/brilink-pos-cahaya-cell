@@ -132,6 +132,16 @@ describe.skipIf(!url)('Pengaturan master data (e2e)', () => {
       expect(rows[0]).toMatchObject({ aktif: '1', tutup: '3' });
     });
 
+    it('fee dalam dan bagian agen tersimpan per jenjang; mengubahnya menutup jenjang lama; bagian agen > fee dalam ditolak', async () => {
+      const svc = (await post('/settings/services', { name: `Fee Dalam ${rand()}`, fundFlow: 'CASH_IN_ACCOUNT_OUT', tiers: [{ minAmount: 0, maxAmount: null, feeAmount: 2_000 }] })).body;
+      expect(svc.tiers[0]).toMatchObject({ feeAmount: 2_000, systemFee: 0, agentShare: 0 });
+      const res = await put(`/settings/services/${svc.id}/fee-tiers`, { tiers: [{ minAmount: 0, maxAmount: null, feeAmount: 2_000, systemFee: 6_500, agentShare: 3_000 }] }).expect(200);
+      expect(res.body.tiers[0]).toMatchObject({ feeAmount: 2_000, systemFee: 6_500, agentShare: 3_000 });
+      await put(`/settings/services/${svc.id}/fee-tiers`, { tiers: [{ minAmount: 0, maxAmount: null, feeAmount: 2_000, systemFee: 1_000, agentShare: 1_001 }] }).expect(400);
+      const { rows } = await pool.query(`SELECT count(*) FILTER (WHERE valid_to IS NULL) aktif, count(*) FILTER (WHERE valid_to IS NOT NULL) tutup FROM service_fee_tiers WHERE service_type_id = $1`, [svc.id]);
+      expect(rows[0]).toMatchObject({ aktif: '1', tutup: '1' });
+    });
+
     it('mengubah nama dan menonaktifkan layanan; id tidak dikenal = 404', async () => {
       const svc = (await post('/settings/services', { name: `Bayar ${rand()}`, fundFlow: 'CASH_IN_ACCOUNT_OUT', tiers })).body;
       const renamed = `Bayar Tagihan ${rand()}`;

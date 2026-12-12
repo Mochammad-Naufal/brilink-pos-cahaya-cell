@@ -15,6 +15,8 @@ interface TxRow {
   principal_amount: string;
   actual_fee: string;
   standard_fee: string;
+  system_fee: string;
+  agent_share: string;
   is_special_fee: boolean;
   special_fee_note: string | null;
   fee_payment_method: 'CASH' | 'TRANSFER' | null;
@@ -32,6 +34,8 @@ const toView = (t: TxRow) => ({
   principalAmount: Number(t.principal_amount),
   actualFee: Number(t.actual_fee),
   standardFee: Number(t.standard_fee),
+  systemFee: Number(t.system_fee),
+  agentShare: Number(t.agent_share),
   isSpecialFee: t.is_special_fee,
   specialFeeNote: t.special_fee_note,
   feePaymentMethod: t.fee_payment_method,
@@ -43,7 +47,7 @@ const toView = (t: TxRow) => ({
 });
 
 const SELECT_VIEW = `
-  SELECT t.id, t.transaction_code, s.name AS service_name, t.principal_amount, t.actual_fee, t.standard_fee, t.is_special_fee,
+  SELECT t.id, t.transaction_code, s.name AS service_name, t.principal_amount, t.actual_fee, t.standard_fee, t.system_fee, t.agent_share, t.is_special_fee,
          t.special_fee_note, t.fee_payment_method, a.name AS principal_account_name, t.customer_name, t.ref_number, t.status, t.occurred_at
     FROM transactions t JOIN service_types s ON s.id = t.service_type_id JOIN operational_accounts a ON a.id = t.principal_account_id`;
 
@@ -60,8 +64,8 @@ export class TransactionsService {
       `SELECT id, name, fund_flow, fee_follows_principal_account FROM service_types WHERE business_id = $1 AND is_active ORDER BY sort_order, name`,
       [actor.businessId],
     );
-    const tiers = await this.db.query<{ service_type_id: string; min_amount: string; max_amount: string | null; fee_amount: string }>(
-      `SELECT t.service_type_id, t.min_amount, t.max_amount, t.fee_amount
+    const tiers = await this.db.query<{ service_type_id: string; min_amount: string; max_amount: string | null; fee_amount: string; system_fee: string; agent_share: string }>(
+      `SELECT t.service_type_id, t.min_amount, t.max_amount, t.fee_amount, t.system_fee, t.agent_share
          FROM service_fee_tiers t JOIN service_types s ON s.id = t.service_type_id
         WHERE s.business_id = $1 AND t.valid_to IS NULL ORDER BY t.min_amount`,
       [actor.businessId],
@@ -80,7 +84,7 @@ export class TransactionsService {
     return {
       services: services.rows.map((s) => ({
         id: s.id, name: s.name, fundFlow: s.fund_flow, feeFollowsPrincipalAccount: s.fee_follows_principal_account,
-        tiers: tiers.rows.filter((t) => t.service_type_id === s.id).map((t) => ({ minAmount: Number(t.min_amount), maxAmount: t.max_amount === null ? null : Number(t.max_amount), feeAmount: Number(t.fee_amount) })),
+        tiers: tiers.rows.filter((t) => t.service_type_id === s.id).map((t) => ({ minAmount: Number(t.min_amount), maxAmount: t.max_amount === null ? null : Number(t.max_amount), feeAmount: Number(t.fee_amount), systemFee: Number(t.system_fee), agentShare: Number(t.agent_share) })),
       })),
       accounts: accounts.rows.map((a) => ({ id: a.id, name: a.name, category: a.category, institutionName: a.institution_name })),
       // Saldo laci sendiri dan Kas Induk boleh dilihat kasir (read-only); saldo rekening bank tidak ditampilkan.
@@ -144,14 +148,17 @@ export class TransactionsService {
       const drawer = (await tx.query<{ id: string; coa_account_id: string }>(`SELECT id, coa_account_id FROM operational_accounts WHERE id = $1`, [shift.cash_drawer_account_id])).rows[0];
 
       // Fee standar dari jenjang yang berlaku saat ini.
-      const tier = (await tx.query<{ fee_amount: string }>(
-        `SELECT fee_amount FROM service_fee_tiers
+      const tier = (await tx.query<{ fee_amount: string; system_fee: string; agent_share: string }>(
+        `SELECT fee_amount, system_fee, agent_share FROM service_fee_tiers
           WHERE service_type_id = $1 AND valid_from <= now() AND (valid_to IS NULL OR valid_to > now())
             AND min_amount <= $2 AND (max_amount IS NULL OR max_amount >= $2)`,
         [svc.id, dto.principalAmount],
       )).rows[0];
       if (!tier) throw appError(409, 'NO_FEE_TIER', 'Fee standar untuk nominal ini belum diatur. Hubungi Owner.');
       const standardFee = Number(tier.fee_amount);
+      // Fee dalam (admin sistem BRI) tidak diubah kasir: nilainya snapshot dari pengaturan Owner.
+      const systemFee = Number(tier.system_fee);
+      const agentShare = Number(tier.agent_share);
       const special = dto.feeMode === 'SPECIAL';
       const actualFee = special ? dto.specialFee! : standardFee;
 
@@ -198,6 +205,14 @@ export class TransactionsService {
         );
       }
 
+      // Bagian agen dari fee dalam: pendapatan diakui sekarang, uangnya diakumulasi BRI lalu cair berkala.
+      if (agentShare > 0) {
+        lines.push(
+          { coaId: await systemCoaId(tx, actor.businessId, 'COMMISSION_RECEIVABLE'), side: 'DEBIT', amount: agentShare, description: `Komisi fee dalam ${desc}` },
+          { coaId: await systemCoaId(tx, actor.businessId, 'FEE_IN_REVENUE'), side: 'CREDIT', amount: agentShare, description: `Komisi fee dalam ${desc}` },
+        );
+      }
+
       const txId = randomUUID();
       const code = await nextNumber(tx, actor.businessId, 'TRX', localPeriod());
       const posted = await postJournal(tx, {
@@ -210,11 +225,11 @@ export class TransactionsService {
           `INSERT INTO transactions
              (id, business_id, outlet_id, shift_id, cashier_user_id, service_type_id, transaction_code, idempotency_key, ref_number,
               customer_name, customer_phone, destination_account, notes, principal_amount, standard_fee, actual_fee, is_special_fee,
-              special_fee_note, fee_payment_method, principal_account_id, cash_account_id, fee_account_id, journal_entry_id, updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::"FeePaymentMethod",$20,$21,$22,$23, now())`,
+              special_fee_note, fee_payment_method, principal_account_id, cash_account_id, fee_account_id, journal_entry_id, system_fee, agent_share, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::"FeePaymentMethod",$20,$21,$22,$23,$24,$25, now())`,
           [txId, actor.businessId, shift.outlet_id, shift.id, actor.userId, svc.id, code, dto.idempotencyKey, dto.refNumber || null,
             dto.customerName || null, dto.customerPhone || null, dto.destinationAccount || null, dto.notes || null, P, standardFee, actualFee,
-            special, special ? dto.specialFeeNote : null, actualFee > 0 ? dto.feePaymentMethod : null, principal.id, cashRow.id, feeAccountId, posted.journalId],
+            special, special ? dto.specialFeeNote : null, actualFee > 0 ? dto.feePaymentMethod : null, principal.id, cashRow.id, feeAccountId, posted.journalId, systemFee, agentShare],
         );
       } catch (e) {
         // Dua permintaan dengan kunci sama bersamaan: yang kedua gagal di sini dan transaksinya dibatalkan utuh.

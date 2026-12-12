@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { AccountsTab } from './AccountsTab.tsx';
+import { CommissionTab } from './CommissionTab.tsx';
 import { ServicesTab } from './ServicesTab.tsx';
 
 const TABS = [
   { id: 'services', label: 'Layanan & Fee' },
   { id: 'accounts', label: 'Rekening & Kas' },
+  { id: 'commission', label: 'Komisi BRI' },
 ] as const;
 
 export function SettingsView() {
@@ -21,6 +23,7 @@ export function SettingsView() {
       </div>
       {tab === 'services' && <ServicesTab />}
       {tab === 'accounts' && <AccountsTab />}
+      {tab === 'commission' && <CommissionTab />}
     </div>
   );
 }
