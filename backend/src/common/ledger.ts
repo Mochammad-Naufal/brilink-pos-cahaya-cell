@@ -131,16 +131,20 @@ export interface PostJournalInput {
   businessId: string;
   outletId: string;
   kind: 'STANDARD' | 'ADJUSTMENT';
-  source: 'TRANSACTION' | 'SHIFT_VARIANCE';
+  source: 'TRANSACTION' | 'SHIFT_VARIANCE' | 'COMMISSION_SETTLEMENT';
   sourceId: string;
   description: string;
   actorUserId: string;
   lines: JournalLine[];
 }
 
-type SystemCoa = 'FEE_REVENUE' | 'VARIANCE';
-const SYSTEM_COA: Record<SystemCoa, { code: string; name: string; type: 'REVENUE' | 'EXPENSE'; normal: 'CREDIT' | 'DEBIT' }> = {
+export type SystemCoa = 'FEE_REVENUE' | 'FEE_IN_REVENUE' | 'COMMISSION_RECEIVABLE' | 'ADMIN_FEE_EXPENSE' | 'VARIANCE';
+const SYSTEM_COA: Record<SystemCoa, { code: string; name: string; type: 'REVENUE' | 'EXPENSE' | 'ASSET'; normal: 'CREDIT' | 'DEBIT' }> = {
+  // 4101 = fee luar (jasa agen). Namanya dipertahankan agar data lama tetap cocok.
   FEE_REVENUE: { code: '4101', name: 'Pendapatan Fee Layanan', type: 'REVENUE', normal: 'CREDIT' },
+  FEE_IN_REVENUE: { code: '4102', name: 'Pendapatan Komisi BRI', type: 'REVENUE', normal: 'CREDIT' },
+  COMMISSION_RECEIVABLE: { code: '1301', name: 'Komisi BRI Menunggu Cair', type: 'ASSET', normal: 'DEBIT' },
+  ADMIN_FEE_EXPENSE: { code: '5201', name: 'Biaya Admin BRI (Fee Dalam)', type: 'EXPENSE', normal: 'DEBIT' },
   VARIANCE: { code: '5101', name: 'Selisih Kas dan Saldo', type: 'EXPENSE', normal: 'DEBIT' },
 };
 

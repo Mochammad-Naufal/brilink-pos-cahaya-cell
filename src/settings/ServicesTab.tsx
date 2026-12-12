@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { emptyTiers, rowsToTiers, TierEditor, tiersToRows, type TierRowState } from './TierEditor.tsx';
+import { commissionOf, emptyTiers, rowsToTiers, TierEditor, tiersToRows, type TierRowState } from './TierEditor.tsx';
 import { settingsApi, type FundFlow, type ServiceItem } from './settingsApi.ts';
 import { Badge, btnGhost, btnPrimary, Card, ErrorNote, errorText, Field, inputCls, rupiah, useLoad } from './ui.tsx';
 
@@ -10,17 +10,30 @@ const FLOW_LABEL: Record<FundFlow, string> = {
 
 function TiersView({ s }: { s: ServiceItem }) {
   return (
-    <table className="w-full text-sm">
-      <thead><tr className="text-left text-[11px] text-slate-500"><th className="py-1 font-semibold">Nominal</th><th className="py-1 font-semibold text-right">Fee</th></tr></thead>
-      <tbody>
-        {s.tiers.map((t) => (
-          <tr key={t.minAmount} className="border-t border-slate-100">
-            <td className="py-1.5">{rupiah(t.minAmount)} {t.maxAmount === null ? 'ke atas' : `– ${rupiah(t.maxAmount)}`}</td>
-            <td className="py-1.5 text-right font-semibold">{rupiah(t.feeAmount)}</td>
+    <div className="overflow-x-auto">
+      <table className="w-full table-fixed text-sm min-w-[520px]">
+        <thead>
+          <tr className="text-left text-[11px] text-slate-500">
+            <th className="py-1 font-semibold w-[34%]">Nominal</th>
+            <th className="py-1 font-semibold text-right">Fee dalam</th>
+            <th className="py-1 font-semibold text-right">Komisi BRI</th>
+            <th className="py-1 font-semibold text-right">Fee luar</th>
+            <th className="py-1 font-semibold text-right">Bersih agen</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {s.tiers.map((t) => (
+            <tr key={t.minAmount} className="border-t border-slate-100">
+              <td className="py-1.5">{rupiah(t.minAmount)} {t.maxAmount === null ? 'ke atas' : `– ${rupiah(t.maxAmount)}`}</td>
+              <td className="py-1.5 text-right text-slate-600">{rupiah(t.systemFee)}</td>
+              <td className="py-1.5 text-right text-slate-600">{t.commissionPercent}% ({rupiah(commissionOf(t.systemFee, t.commissionPercent))})</td>
+              <td className="py-1.5 text-right text-slate-600">{rupiah(t.feeAmount)}</td>
+              <td className="py-1.5 text-right font-semibold">{rupiah(t.feeAmount + commissionOf(t.systemFee, t.commissionPercent) - t.systemFee)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -58,7 +71,7 @@ function ServiceCard({ s, onChanged }: { s: ServiceItem; onChanged: () => void }
         {editing ? (
           <div className="space-y-3">
             <TierEditor rows={rows} onChange={setRows} />
-            <p className="text-[11px] text-slate-400">Fee lama tetap tersimpan sebagai riwayat. Fee baru berlaku untuk transaksi berikutnya.</p>
+            <p className="text-[11px] text-slate-400">Fee lama tetap tersimpan sebagai riwayat. Fee baru berlaku untuk transaksi berikutnya. Komisi fee dalam dari BRI diakumulasi dan dicatat di tab Komisi BRI.</p>
             <div className="flex gap-2">
               <button className={btnPrimary} disabled={busy} onClick={saveTiers}>Simpan fee</button>
               <button className={btnGhost} onClick={() => { setEditing(false); setError(null); }}>Batal</button>
@@ -108,7 +121,8 @@ function NewServiceForm({ onDone }: { onDone: () => void }) {
           Fee otomatis masuk ke rekening yang sama dengan uang pokok (seperti tarik tunai)
         </label>
         <div>
-          <p className="text-xs font-semibold text-slate-600 mb-2">Fee standar berdasarkan nominal transaksi</p>
+          <p className="text-xs font-semibold text-slate-600 mb-2">Fee berdasarkan nominal transaksi</p>
+          <p className="text-[11px] text-slate-400 mb-2">Fee dalam = admin yang dipotong sistem BRI dari rekening agen. Komisi BRI = persen dari fee dalam yang dikembalikan BRI ke agen (dibulatkan ke bawah, cair berkala). Fee luar = jasa agen yang dibayar pelanggan.</p>
           <TierEditor rows={rows} onChange={setRows} />
         </div>
         <ErrorNote text={error} />
@@ -124,7 +138,7 @@ export function ServicesTab() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-slate-500">Layanan yang bisa dicatat kasir beserta fee standarnya.</p>
+        <p className="text-sm text-slate-500">Layanan yang bisa dicatat kasir beserta fee dalam (BRI) dan fee luar (agen).</p>
         {!adding && <button className={btnPrimary} onClick={() => setAdding(true)}>+ Tambah layanan</button>}
       </div>
       {adding && <NewServiceForm onDone={() => { setAdding(false); void reload(); }} />}

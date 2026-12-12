@@ -34,7 +34,7 @@ export class OwnerService {
 
   private async totals(businessId: string, r: DateRange, outletId: string | null) {
     const { rows } = await this.db.query<{ cnt: string; vol: string; fee: string }>(
-      `SELECT count(*) cnt, COALESCE(sum(principal_amount), 0) vol, COALESCE(sum(actual_fee), 0) fee
+      `SELECT count(*) cnt, COALESCE(sum(principal_amount), 0) vol, COALESCE(sum(actual_fee + commission_amount - system_fee), 0) fee
          FROM transactions t WHERE t.business_id = $1 AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 3)}
           AND ($4::uuid IS NULL OR t.outlet_id = $4)`,
       [businessId, r.from, r.to, outletId],
@@ -78,7 +78,7 @@ export class OwnerService {
               COALESCE((SELECT sum(current_balance) FROM operational_accounts a WHERE a.outlet_id = o.id AND a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')), 0) digital,
               (SELECT count(*) FROM transactions t WHERE t.outlet_id = o.id AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 2)}) tx,
               (SELECT COALESCE(sum(principal_amount), 0) FROM transactions t WHERE t.outlet_id = o.id AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 2)}) vol,
-              (SELECT COALESCE(sum(actual_fee), 0) FROM transactions t WHERE t.outlet_id = o.id AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 2)}) fee,
+              (SELECT COALESCE(sum(actual_fee + commission_amount - system_fee), 0) FROM transactions t WHERE t.outlet_id = o.id AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 2)}) fee,
               (SELECT string_agg(u.full_name, ', ' ORDER BY s.opened_at) FROM shifts s JOIN users u ON u.id = s.cashier_user_id WHERE s.outlet_id = o.id AND s.status = 'OPEN') cashier,
               (SELECT min(s.opened_at) FROM shifts s WHERE s.outlet_id = o.id AND s.status = 'OPEN') opened_at
          FROM outlets o WHERE o.business_id = $1 AND o.is_active ORDER BY o.name`,
@@ -129,17 +129,17 @@ export class OwnerService {
     const r = resolveRange(q);
     const { rows } = await this.db.query<{
       id: string; code: string; occurred_at: Date; service_name: string; fund_flow: string; cashier_name: string; username: string;
-      outlet_id: string; outlet_name: string; principal: string; standard_fee: string; actual_fee: string; special: boolean; special_note: string | null;
+      outlet_id: string; outlet_name: string; principal: string; standard_fee: string; actual_fee: string; commission_amount: string; system_fee: string; special: boolean; special_note: string | null;
       fee_method: 'CASH' | 'TRANSFER' | null; customer_name: string | null; customer_phone: string | null; destination: string | null; notes: string | null; ref: string | null;
-      status: 'POSTED' | 'REVERSED'; needs_review: boolean; review_reason: string | null; account_id: string; account_name: string; cash_name: string;
+      mode: 'HANDOVER' | 'SELF_TRANSFER'; status: 'POSTED' | 'REVERSED'; needs_review: boolean; review_reason: string | null; account_id: string | null; account_name: string | null; cash_name: string;
     }>(
       `SELECT t.id, t.transaction_code code, t.occurred_at, s.name service_name, s.fund_flow, u.full_name cashier_name, u.username,
-              o.id outlet_id, o.name outlet_name, t.principal_amount principal, t.standard_fee, t.actual_fee, t.is_special_fee special,
+              o.id outlet_id, o.name outlet_name, t.principal_amount principal, t.standard_fee, t.actual_fee, t.commission_amount, t.system_fee, t.mode, t.is_special_fee special,
               t.special_fee_note special_note, t.fee_payment_method fee_method, t.customer_name, t.customer_phone, t.destination_account destination,
               t.notes, t.ref_number ref, t.status, t.needs_review, t.review_reason, pa.id account_id, pa.name account_name, ca.name cash_name
          FROM transactions t
          JOIN service_types s ON s.id = t.service_type_id JOIN users u ON u.id = t.cashier_user_id JOIN outlets o ON o.id = t.outlet_id
-         JOIN operational_accounts pa ON pa.id = t.principal_account_id JOIN operational_accounts ca ON ca.id = t.cash_account_id
+         LEFT JOIN operational_accounts pa ON pa.id = t.principal_account_id JOIN operational_accounts ca ON ca.id = t.cash_account_id
         WHERE t.business_id = $1 AND ${inRangeSql('t.occurred_at', 2, 3)} AND ($4::uuid IS NULL OR t.outlet_id = $4)
         ORDER BY t.occurred_at DESC, t.id LIMIT 2000`,
       [actor.businessId, r.from, r.to, q.outletId ?? null],
@@ -150,9 +150,12 @@ export class OwnerService {
       const cashFee = t.fee_method === 'CASH' ? F : 0;
       const bankFee = t.fee_method === 'TRANSFER' ? F : 0;
       const cashOut = t.fund_flow === 'ACCOUNT_IN_CASH_OUT';
-      const cashDelta = (cashOut ? -P : P) + cashFee;
-      const bankDelta = (cashOut ? P : -P) + bankFee;
-      const flow = cashOut
+      const self = t.mode === 'SELF_TRANSFER';
+      const cashDelta = (self ? 0 : cashOut ? -P : P) + cashFee;
+      const bankDelta = (self ? 0 : cashOut ? P : -P) + bankFee - n(t.system_fee);
+      const flow = self
+        ? `Pelanggan mentransfer sendiri Rp${P.toLocaleString('id-ID')}; uang pokok tidak melewati agen.`
+        : cashOut
         ? `Uang tunai Rp${P.toLocaleString('id-ID')} keluar dari ${t.cash_name}, saldo ${t.account_name} bertambah Rp${P.toLocaleString('id-ID')}.`
         : `Uang tunai Rp${P.toLocaleString('id-ID')} masuk ke ${t.cash_name}, saldo ${t.account_name} berkurang Rp${P.toLocaleString('id-ID')}.`;
       const feeText = F > 0 ? ` Fee Rp${F.toLocaleString('id-ID')} dibayar ${t.fee_method === 'CASH' ? 'tunai ke laci kasir' : 'lewat transfer ke rekening'}.` : '';
@@ -174,13 +177,13 @@ export class OwnerService {
         customerName: t.customer_name ?? undefined,
         customerPhone: t.customer_phone ?? undefined,
         destinationAccount: t.destination ?? undefined,
-        operationalAccountId: t.account_id,
-        operationalAccountName: t.account_name,
+        operationalAccountId: t.account_id ?? '',
+        operationalAccountName: t.account_name ?? '-',
         sourceAccount: t.cash_name,
         notes: [t.notes, t.ref ? `Ref: ${t.ref}` : null].filter(Boolean).join(' · ') || undefined,
         needsAudit: t.needs_review || special,
         auditReason: special ? `Fee khusus Rp${F.toLocaleString('id-ID')} (standar Rp${n(t.standard_fee).toLocaleString('id-ID')}): ${t.special_note ?? '-'}` : (t.review_reason ?? undefined),
-        accountingImpact: { cashDrawerDelta: cashDelta, bankBalanceDelta: bankDelta, feeIncome: F, flowDescription: flow + feeText },
+        accountingImpact: { cashDrawerDelta: cashDelta, bankBalanceDelta: bankDelta, feeIncome: F + n(t.commission_amount) - n(t.system_fee), flowDescription: flow + feeText + (n(t.system_fee) > 0 ? ` Fee dalam Rp${n(t.system_fee).toLocaleString('id-ID')} dipotong BRI; komisi Rp${n(t.commission_amount).toLocaleString('id-ID')} menunggu cair.` : '') },
         activityLogs: [{ time: fmtTime(t.occurred_at, true), actor: t.cashier_name, role: 'Kasir', action: `Mencatat ${t.service_name} (${t.code})` }],
       };
     });

@@ -4,6 +4,7 @@ import { Roles } from '../auth/auth.decorators.js';
 import type { AuthedRequest } from '../auth/auth.guard.js';
 import { AccountsService } from './accounts.service.js';
 import { CashiersService } from './cashiers.service.js';
+import { CommissionService } from './commission.service.js';
 import { ServicesService, type Actor } from './services.service.js';
 import {
   type CreateAccountDto,
@@ -21,6 +22,8 @@ import {
   updateCashierSchema,
   updateServiceSchema,
   deleteCashierSchema,
+  settleCommissionSchema,
+  type SettleCommissionDto,
   type DeleteCashierDto,
 } from './settings.schemas.js';
 
@@ -37,7 +40,18 @@ export class SettingsController {
     @Inject(ServicesService) private readonly services: ServicesService,
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(CashiersService) private readonly cashiers: CashiersService,
+    @Inject(CommissionService) private readonly commission: CommissionService,
   ) {}
+
+  // ── Komisi fee dalam BRI (menunggu cair) ──
+  @Get('commission')
+  commissionOverview(@Req() req: Request) {
+    return this.commission.overview(actorOf(req).businessId);
+  }
+  @Post('commission/settle')
+  settleCommission(@Body({ schema: settleCommissionSchema }) body: SettleCommissionDto, @Req() req: Request) {
+    return this.commission.settle(actorOf(req), body);
+  }
 
   // ── Layanan & fee ──
   @Get('services')

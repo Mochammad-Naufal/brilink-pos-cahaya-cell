@@ -30,7 +30,7 @@ async function upsertService(
   db: Db,
   businessId: string,
   ownerId: string,
-  svc: { code: string; name: string; flow: string; feeFollows: boolean; sort: number; tiers: Array<[number, number | null, number]> },
+  svc: { code: string; name: string; flow: string; feeFollows: boolean; sort: number; tiers: Array<[number, number | null, number, number?, number?]> },
 ): Promise<void> {
   const { rows } = await db.query<{ id: string }>(
     `INSERT INTO service_types (business_id, code, name, fund_flow, fee_follows_principal_account, sort_order, updated_at)
@@ -41,11 +41,11 @@ async function upsertService(
   const serviceId = rows[0].id;
   const has = await db.query('SELECT 1 FROM service_fee_tiers WHERE service_type_id = $1', [serviceId]);
   if ((has.rowCount ?? 0) > 0) return;
-  for (const [min, max, fee] of svc.tiers) {
+  for (const [min, max, fee, sysFee = 0, percent = 0] of svc.tiers) {
     await db.query(
-      `INSERT INTO service_fee_tiers (service_type_id, min_amount, max_amount, fee_amount, created_by_user_id)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [serviceId, min, max, fee, ownerId],
+      `INSERT INTO service_fee_tiers (service_type_id, min_amount, max_amount, fee_amount, system_fee, commission_percent, created_by_user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [serviceId, min, max, fee, sysFee, percent, ownerId],
     );
   }
 }

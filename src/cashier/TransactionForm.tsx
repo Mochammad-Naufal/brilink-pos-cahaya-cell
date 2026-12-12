@@ -32,6 +32,7 @@ export function TransactionForm({ options, serviceId: forcedService, onSaved }: 
   const service = options.services.find((s) => s.id === serviceId);
   const principal = Number(amount || 0);
   const standard = service && principal > 0 ? standardFeeFor(service.tiers, principal) : null;
+  const tier = service && principal > 0 ? service.tiers.find((x) => x.minAmount <= principal && (x.maxAmount === null || x.maxAmount >= principal)) : undefined;
   const effectiveFee = special ? Number(specialFee || 0) : standard ?? 0;
   const source = options.cashSources.find((c) => c.source === cashSource);
   const cashGoesOut = service?.fundFlow === 'ACCOUNT_IN_CASH_OUT';
@@ -103,7 +104,7 @@ export function TransactionForm({ options, serviceId: forcedService, onSaved }: 
 
         <div className="rounded-xl bg-slate-50 p-3 space-y-2">
           <div className="flex items-center justify-between text-sm">
-            <span className="text-slate-600">Fee {special ? 'khusus' : 'standar'}</span>
+            <span className="text-slate-600">Fee luar {special ? 'khusus' : '(tunai dari pelanggan)'}</span>
             <span className="font-bold text-[#001E36]">{special ? rupiah(Number(specialFee || 0)) : standard === null ? '—' : rupiah(standard)}</span>
           </div>
           <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">

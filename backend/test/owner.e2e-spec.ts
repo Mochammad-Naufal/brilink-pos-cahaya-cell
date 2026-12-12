@@ -49,7 +49,7 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
       id, drawerId, token, username,
       grant: () => grantNow(pool, id),
       open: () => request(http()).post('/api/v1/cashier/shift/open').set(as(token)).expect(201),
-      trx: (body: object) => request(http()).post('/api/v1/cashier/transactions').set(as(token)).send({ idempotencyKey: randomUUID(), ...body }),
+      trx: (body: object) => request(http()).post('/api/v1/cashier/transactions').set(as(token)).send({ idempotencyKey: randomUUID(), customerName: 'Pelanggan Uji', customerPhone: '081234567890', destinationAccount: '1234567890', destinationName: 'Penerima Uji', ...body }),
       close: (closings: object[]) => request(http()).post('/api/v1/cashier/shift/close').set(as(token)).send({ closings }),
       preview: () => request(http()).get('/api/v1/cashier/shift/closing-preview').set(as(token)),
     };

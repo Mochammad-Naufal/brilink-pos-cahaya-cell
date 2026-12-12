@@ -56,7 +56,7 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
       shift: () => request(http()).get('/api/v1/cashier/shift').set(as(token)),
       preview: () => request(http()).get('/api/v1/cashier/shift/closing-preview').set(as(token)),
       close: (closings: object[]) => request(http()).post('/api/v1/cashier/shift/close').set(as(token)).send({ closings }),
-      trx: (body: object) => request(http()).post('/api/v1/cashier/transactions').set(as(token)).send({ idempotencyKey: randomUUID(), ...body }),
+      trx: (body: object) => request(http()).post('/api/v1/cashier/transactions').set(as(token)).send({ idempotencyKey: randomUUID(), customerName: 'Pelanggan Uji', customerPhone: '081234567890', destinationAccount: '1234567890', destinationName: 'Penerima Uji', ...body }),
       mine: () => request(http()).get('/api/v1/cashier/transactions').set(as(token)),
       history: (q = '') => request(http()).get(`/api/v1/cashier/history${q}`).set(as(token)),
     };
@@ -113,6 +113,128 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
       expect(opened.body.drawer.balance).toBe(750_000);
       expect((await c.open().expect(409)).body.code).toBe('SHIFT_ALREADY_OPEN');
       expect((await c.shift().expect(200)).body.shift).not.toBeNull();
+    });
+  });
+
+  // ───────────── Fee dalam, komisi BRI, fee luar ─────────────
+  describe('fee dalam, komisi BRI, dan fee luar', () => {
+    const pending = async () => (await request(http()).get('/api/v1/settings/commission').set(as(owner)).expect(200)).body.pending as number;
+    const mkService = async (fundFlow: 'CASH_IN_ACCOUNT_OUT' | 'ACCOUNT_IN_CASH_OUT', tier: object) =>
+      (await request(http()).post('/api/v1/settings/services').set(as(owner)).send({ name: `Layanan BRI ${rand()}`, fundFlow, tiers: [{ minAmount: 0, maxAmount: null, ...tier }] }).expect(201)).body;
+    const codes = async (txId: string) =>
+      (await pool.query(
+        `SELECT c.code, l.side, l.amount::int amount FROM transactions t JOIN ledger_entries l ON l.journal_entry_id = t.journal_entry_id
+           JOIN chart_of_accounts c ON c.id = l.coa_account_id WHERE t.id = $1 AND c.code IN ('1301', '4101', '4102', '5201') ORDER BY c.code`,
+        [txId],
+      )).rows;
+
+    it('transfer: fee dalam memotong rekening, komisi menunggu cair, fee luar masuk laci (contoh Rp2.500 bersih)', async () => {
+      const svc = await mkService('CASH_IN_ACCOUNT_OUT', { feeAmount: 5_000, systemFee: 5_000, commissionPercent: 50 });
+      expect(svc.tiers[0]).toMatchObject({ feeAmount: 5_000, systemFee: 5_000, commissionPercent: 50 });
+      const before = await pending();
+      const c = await newCashier(0);
+      const bank = await newBank(5_000_000);
+      await c.open().expect(201);
+      const res = await c.trx({ serviceId: svc.id, principalAccountId: bank, principalAmount: 300_000, feePaymentMethod: 'CASH' }).expect(201);
+      expect(res.body.transaction).toMatchObject({ actualFee: 5_000, mode: 'HANDOVER' });
+      expect(res.body.transaction.systemFee).toBeUndefined(); // kasir tidak melihat fee dalam dan komisi
+      expect(await bal(c.drawerId)).toBe(305_000); // pokok + fee luar tunai
+      expect(await bal(bank)).toBe(4_695_000); // pokok + fee dalam
+      expect(await pending()).toBe(before + 2_500);
+      expect(await codes(res.body.transaction.id)).toEqual([
+        { code: '1301', side: 'DEBIT', amount: 2_500 },
+        { code: '4101', side: 'CREDIT', amount: 5_000 },
+        { code: '4102', side: 'CREDIT', amount: 2_500 },
+        { code: '5201', side: 'DEBIT', amount: 5_000 },
+      ]);
+      const row = (await pool.query(`SELECT system_fee::int sf, commission_percent::float cp, commission_amount::int ca FROM transactions WHERE id = $1`, [res.body.transaction.id])).rows[0];
+      expect(row).toEqual({ sf: 5_000, cp: 50, ca: 2_500 });
+    });
+
+    it('komisi dibulatkan ke bawah', async () => {
+      const svc = await mkService('CASH_IN_ACCOUNT_OUT', { feeAmount: 0, systemFee: 6_500, commissionPercent: 33.33 });
+      const c = await newCashier(0);
+      const bank = await newBank(1_000_000);
+      await c.open().expect(201);
+      const res = await c.trx({ serviceId: svc.id, principalAccountId: bank, principalAmount: 100_000, feeMode: 'STANDARD' }).expect(201);
+      const ca = (await pool.query(`SELECT commission_amount::int ca FROM transactions WHERE id = $1`, [res.body.transaction.id])).rows[0].ca;
+      expect(ca).toBe(2_166); // 6.500 x 33,33% = 2.166,45
+    });
+
+    it('tarik tunai: fee dalam juga dipotong dari rekening yang dipilih', async () => {
+      const svc = await mkService('ACCOUNT_IN_CASH_OUT', { feeAmount: 3_000, systemFee: 4_000, commissionPercent: 25 });
+      const c = await newCashier(1_000_000);
+      const bank = await newBank(1_000_000);
+      await c.open().expect(201);
+      await c.trx({ serviceId: svc.id, principalAccountId: bank, principalAmount: 200_000, feePaymentMethod: 'CASH' }).expect(201);
+      expect(await bal(bank)).toBe(1_000_000 + 200_000 - 4_000);
+      expect(await bal(c.drawerId)).toBe(1_000_000 - 200_000 + 3_000);
+    });
+
+    it('layanan tanpa fee dalam tidak membuat komisi menunggu cair', async () => {
+      const before = await pending();
+      const c = await newCashier(0);
+      const bank = await newBank(1_000_000);
+      await c.open().expect(201);
+      await c.trx(transfer(bank)).expect(201);
+      expect(await pending()).toBe(before);
+    });
+
+    it('pelanggan transfer sendiri: hanya fee luar tercatat; tanpa rekening, fee dalam, atau komisi', async () => {
+      const svc = await mkService('CASH_IN_ACCOUNT_OUT', { feeAmount: 5_000, systemFee: 5_000, commissionPercent: 50 });
+      const before = await pending();
+      const c = await newCashier(0);
+      await c.open().expect(201);
+      const res = await c.trx({ serviceId: svc.id, mode: 'SELF_TRANSFER', principalAmount: 400_000, feePaymentMethod: 'CASH' }).expect(201);
+      expect(res.body.transaction).toMatchObject({ mode: 'SELF_TRANSFER', principalAccountName: null, actualFee: 5_000 });
+      expect(await bal(c.drawerId)).toBe(5_000);
+      expect(await pending()).toBe(before);
+      expect(await codes(res.body.transaction.id)).toEqual([{ code: '4101', side: 'CREDIT', amount: 5_000 }]);
+      // tidak boleh memilih rekening, fee harus > 0, dan hanya untuk layanan setor tunai
+      const bank = await newBank(0);
+      expect((await c.trx({ serviceId: svc.id, mode: 'SELF_TRANSFER', principalAccountId: bank, principalAmount: 1_000, feePaymentMethod: 'CASH' }).expect(400)).body.code).toBe('ACCOUNT_NOT_ALLOWED');
+      expect((await c.trx({ serviceId: svc.id, mode: 'SELF_TRANSFER', principalAmount: 1_000, feeMode: 'SPECIAL', specialFee: 0, specialFeeNote: 'x' }).expect(400)).body.code).toBe('FEE_REQUIRED');
+      expect((await c.trx({ serviceId: tarikId, mode: 'SELF_TRANSFER', principalAmount: 1_000, feePaymentMethod: 'CASH' }).expect(400)).body.code).toBe('MODE_NOT_ALLOWED');
+    });
+
+    it('data pelanggan wajib; transfer juga butuh rekening tujuan dan nama penerima; layanan setor tunai tidak memakai Kas Induk', async () => {
+      const c = await newCashier(0);
+      const bank = await newBank(1_000_000);
+      await c.open().expect(201);
+      expect((await c.trx(transfer(bank, { customerName: '' })).expect(400)).body.code).toBe('CUSTOMER_NAME_REQUIRED');
+      expect((await c.trx(transfer(bank, { customerPhone: '12' })).expect(400)).body.code).toBe('CUSTOMER_PHONE_REQUIRED');
+      expect((await c.trx(transfer(bank, { destinationAccount: '' })).expect(400)).body.code).toBe('DESTINATION_REQUIRED');
+      expect((await c.trx(transfer(bank, { destinationName: '' })).expect(400)).body.code).toBe('DESTINATION_NAME_REQUIRED');
+      expect((await c.trx(transfer(bank, { cashSource: 'MAIN_CASH' })).expect(400)).body.code).toBe('CASH_SOURCE_NOT_ALLOWED');
+    });
+
+    it('pengaturan: komisi 0-100% maks. 2 desimal; Owner mencatat pencairan; tidak boleh melebihi yang menunggu', async () => {
+      for (const commissionPercent of [101, -1, 12.345]) {
+        const bad = await request(http()).post('/api/v1/settings/services').set(as(owner)).send({
+          name: `Salah ${rand()}`, fundFlow: 'CASH_IN_ACCOUNT_OUT', tiers: [{ minAmount: 0, maxAmount: null, feeAmount: 1_000, systemFee: 1_000, commissionPercent }],
+        });
+        expect(bad.status).toBe(400);
+      }
+      const svc = await mkService('CASH_IN_ACCOUNT_OUT', { feeAmount: 5_000, systemFee: 5_000, commissionPercent: 50 });
+      const cc = await newCashier(0);
+      const bk = await newBank(1_000_000);
+      await cc.open().expect(201);
+      await cc.trx({ serviceId: svc.id, principalAccountId: bk, principalAmount: 100_000, feePaymentMethod: 'CASH' }).expect(201);
+
+      const p = await pending();
+      expect(p).toBeGreaterThan(0);
+      const bank = await newBank(0);
+      const settle = (amount: number, accountId = bank) => request(http()).post('/api/v1/settings/commission/settle').set(as(owner)).send({ amount, accountId, note: 'Cair Desember' });
+      expect((await settle(p + 1).expect(409)).body.code).toBe('EXCEEDS_PENDING');
+      await settle(1_000).expect(201);
+      expect(await bal(bank)).toBe(1_000);
+      expect(await pending()).toBe(p - 1_000);
+      const ov = (await request(http()).get('/api/v1/settings/commission').set(as(owner)).expect(200)).body;
+      expect(ov.settlements[0]).toMatchObject({ amount: 1_000, note: 'Cair Desember' });
+      const drawer = (await pool.query(`SELECT id FROM operational_accounts WHERE category = 'CASH_DRAWER' LIMIT 1`)).rows[0].id;
+      expect((await settle(100, drawer).expect(400)).body.code).toBe('INVALID_ACCOUNT');
+      const cashierTok = (await newCashier(0)).token;
+      await request(http()).get('/api/v1/settings/commission').set(as(cashierTok)).expect(403);
     });
   });
 

@@ -8,7 +8,9 @@ export const createTransactionSchema = z
     /** Dibuat sekali per formulir di layar kasir. Kirim ulang karena sinyal putus tidak menggandakan transaksi. */
     idempotencyKey: z.uuid('Kunci transaksi tidak valid'),
     serviceId: z.uuid('Layanan tidak valid'),
-    principalAccountId: z.uuid('Rekening tidak valid'),
+    /** HANDOVER = pelanggan serahkan tunai (alur biasa); SELF_TRANSFER = pelanggan transfer sendiri, hanya fee luar dicatat. */
+    mode: z.enum(['HANDOVER', 'SELF_TRANSFER']).default('HANDOVER'),
+    principalAccountId: z.uuid('Rekening tidak valid').optional(),
     principalAmount: rupiah.min(1, 'Nominal transaksi harus lebih dari 0'),
     cashSource: z.enum(['OWN_DRAWER', 'MAIN_CASH']).default('OWN_DRAWER'),
     feeMode: z.enum(['STANDARD', 'SPECIAL']).default('STANDARD'),
@@ -20,6 +22,7 @@ export const createTransactionSchema = z
     customerName: text(80),
     customerPhone: text(30),
     destinationAccount: text(60),
+    destinationName: text(80),
     notes: text(300),
   })
   .superRefine((v, ctx) => {
