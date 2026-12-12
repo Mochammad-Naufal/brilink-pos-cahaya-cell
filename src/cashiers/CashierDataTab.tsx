@@ -4,7 +4,7 @@ import { PhotoCropper } from './PhotoCropper.tsx';
 import { Drawer } from '../schedule/Drawer.tsx';
 import { CashierDetail } from './CashierDetail.tsx';
 import { accountLabel, accountTone, dateLong, LastShift, nextText, Pending, TodayBadge } from './shared.tsx';
-import { btnGhost, btnPrimary, rowHover, Spinner } from '../schedule/fx.tsx';
+import { btnAccent, btnGhost, btnPrimary, rowHover, Spinner } from '../schedule/fx.tsx';
 import { scheduleApi } from '../schedule/scheduleApi.ts';
 import { Badge, Card, ErrorNote, errorText, Field, inputCls, MoneyInput, useLoad } from '../settings/ui.tsx';
 import { settingsApi, type CashierWithPassword } from '../settings/settingsApi.ts';
@@ -59,10 +59,9 @@ function PasswordPanel({ result, photoFailed, onClose }: { result: CashierWithPa
   );
 }
 
-export function CashierDataTab({ adding, onAddingChange, onDetailChange, onChanged }: {
-  adding: boolean; onAddingChange: (v: boolean) => void; onDetailChange: (v: boolean) => void; onChanged?: () => void;
-}) {
+export function CashierDataTab({ onChanged }: { onChanged?: () => void }) {
   const [stamp, setStamp] = useState(0);
+  const [adding, onAddingChange] = useState(false);
   const { data, error } = useLoad(() => scheduleApi.cashiersOverview(), stamp);
   const [created, setCreated] = useState<null | { result: CashierWithPassword; photoFailed: boolean }>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -82,8 +81,6 @@ export function CashierDataTab({ adding, onAddingChange, onDetailChange, onChang
       if ((window.history.state as { kasirDetail?: string } | null)?.kasirDetail) window.history.replaceState(null, '');
     };
   }, []);
-  useEffect(() => { onDetailChange(selectedId !== null); }, [selectedId, onDetailChange]);
-  useEffect(() => () => onDetailChange(false), [onDetailChange]);
   const onKey = (id: string) => (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(id); } };
 
   return (
@@ -97,11 +94,14 @@ export function CashierDataTab({ adding, onAddingChange, onDetailChange, onChang
 
       {!selectedId && (
         <div className="fx-fade space-y-4">
-          {data && list.length === 0 && <Card><p className="py-6 text-center text-sm text-slate-500">Belum ada kasir. Klik "Tambah Kasir" di bar tab untuk membuat akun pertama.</p></Card>}
+          {data && list.length === 0 && <Card><p className="py-6 text-center text-sm text-slate-500">Belum ada kasir. Klik "Tambah Kasir" untuk membuat akun pertama.</p></Card>}
           {!data && !error && <p className="text-sm text-slate-500">Memuat…</p>}
+          <div className="flex items-center justify-between gap-3 px-1">
+            <p className="min-w-0 text-xs font-semibold text-slate-500">{data ? <>{list.length} kasir · {list.filter((c) => c.accountStatus === 'ACTIVE').length} aktif.{list.length > 0 && ' Klik kasir untuk melihat detail.'}</> : ''}</p>
+            <button type="button" className={`${btnAccent} shrink-0`} onClick={() => onAddingChange(true)}>+ Tambah Kasir</button>
+          </div>
           {list.length > 0 && (
             <>
-              <p className="px-1 text-xs font-semibold text-slate-500">{list.length} kasir · {list.filter((c) => c.accountStatus === 'ACTIVE').length} aktif. Klik kasir untuk melihat detail.</p>
 
               {/* Lebar ≥1024: tabel. Di bawahnya: kartu per kasir (HP dan tablet kecil). */}
               <Card className="hidden !p-0 overflow-x-auto lg:block">
