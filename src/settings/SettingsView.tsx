@@ -1,12 +1,10 @@
 import { useState } from 'react';
 import { AccountsTab } from './AccountsTab.tsx';
-import { CashiersTab } from './CashiersTab.tsx';
 import { ServicesTab } from './ServicesTab.tsx';
 
 const TABS = [
   { id: 'services', label: 'Layanan & Fee' },
   { id: 'accounts', label: 'Rekening & Kas' },
-  { id: 'cashiers', label: 'Akun Kasir' },
 ] as const;
 
 export function SettingsView() {
@@ -23,7 +21,6 @@ export function SettingsView() {
       </div>
       {tab === 'services' && <ServicesTab />}
       {tab === 'accounts' && <AccountsTab />}
-      {tab === 'cashiers' && <CashiersTab />}
     </div>
   );
 }

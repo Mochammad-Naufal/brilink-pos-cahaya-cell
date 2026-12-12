@@ -543,6 +543,27 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
     });
   });
 
+  describe('riwayat shift per kasir (detail kasir)', () => {
+    it('mengembalikan shift terakhir kasir itu saja, terbaru lebih dulu, maksimal 10', async () => {
+      const c = await newCashier(); const other = await newCashier();
+      expect((await ownerGet(`cashiers/${c.id}/shifts`).expect(200)).body.shifts).toEqual([]);
+      await rawAssignment(c.id, '-10 minutes', '5 hours');
+      await c.open().expect(201);
+      const body = (await ownerGet(`cashiers/${c.id}/shifts`).expect(200)).body as { shifts: { status: string; closeType: string; closedAt: string | null; hasVariance: boolean; variance: number | null; openingCash: number }[] };
+      expect(body.shifts).toHaveLength(1);
+      expect(body.shifts[0]).toMatchObject({ status: 'OPEN', closeType: 'MANUAL', closedAt: null, hasVariance: false, variance: null });
+      expect(typeof body.shifts[0].openingCash).toBe('number');
+      expect((await ownerGet(`cashiers/${other.id}/shifts`).expect(200)).body.shifts).toEqual([]);
+    });
+
+    it('hanya Owner; kasir lain atau id tidak dikenal ditolak', async () => {
+      const c = await newCashier();
+      await request(http()).get(`/api/v1/owner/cashiers/${c.id}/shifts`).set(as(c.token)).expect(403);
+      await ownerGet(`cashiers/${randomUUID()}/shifts`).expect(404);
+      await ownerGet('cashiers/bukan-uuid/shifts').expect(404);
+    });
+  });
+
   describe('foto profil kasir', () => {
     const putPhoto = (id: string, image: string, token = owner) => request(http()).put(`/api/v1/owner/cashiers/${id}/photo`).set(as(token)).send({ image });
     const code = (r: { body: { error?: { code?: string }; code?: string } }) => r.body.error?.code ?? r.body.code;

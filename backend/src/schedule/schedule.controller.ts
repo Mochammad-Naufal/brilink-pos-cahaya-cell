@@ -66,6 +66,11 @@ export class ScheduleController {
     return this.schedule.cashiersOverview(actorOf(req));
   }
 
+  @Get('cashiers/:id/shifts')
+  cashierShifts(@Param('id') id: string, @Req() req: Request) {
+    return this.schedule.cashierShifts(actorOf(req), id);
+  }
+
   @Put('cashiers/:id/photo')
   setPhoto(@Param('id') id: string, @Body({ schema: setPhotoSchema }) body: SetPhotoDto, @Req() req: Request) {
     return this.schedule.setCashierPhoto(actorOf(req), id, body.image);

@@ -46,7 +46,7 @@ import { SettingsView } from './settings/SettingsView.tsx';
 function SampleDataNotice() {
   return (
     <div role="note" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-      Halaman ini masih memakai <b>data contoh</b> dan belum terhubung ke data sungguhan. Untuk kasir dan layanan nyata, gunakan menu Pengaturan.
+      Halaman ini masih memakai <b>data contoh</b> dan belum terhubung ke data sungguhan. Kasir nyata ada di menu Manajemen Kasir, layanan dan rekening di menu Pengaturan.
     </div>
   );
 }

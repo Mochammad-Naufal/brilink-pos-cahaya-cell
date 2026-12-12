@@ -326,6 +326,27 @@ export class ScheduleService {
     return rows[0];
   }
 
+  /** 10 shift terakhir satu kasir untuk halaman detail kasir (hanya baca). */
+  async cashierShifts(actor: Actor, id: string) {
+    await this.photoTarget(this.db, actor, id);
+    const { rows } = await this.db.query<{
+      id: string; opened_at: Date; closed_at: Date | null; status: 'OPEN' | 'CLOSED'; close_type: 'MANUAL' | 'AUTO';
+      has_variance: boolean; review: 'NOT_REVIEWED' | 'REVIEWED' | 'RESOLVED'; variance: string | null; opening_cash: string;
+    }>(
+      `SELECT s.id, s.opened_at, s.closed_at, s.status, s.close_type, s.has_variance, s.owner_review_status review, s.opening_cash::text,
+              (SELECT sum(c.variance)::text FROM shift_account_closings c WHERE c.shift_id = s.id) variance
+         FROM shifts s WHERE s.cashier_user_id = $1 AND s.business_id = $2
+        ORDER BY s.opened_at DESC LIMIT 10`,
+      [id, actor.businessId],
+    );
+    return {
+      shifts: rows.map((r) => ({
+        id: r.id, openedAt: r.opened_at, closedAt: r.closed_at, status: r.status, closeType: r.close_type,
+        hasVariance: r.has_variance, reviewStatus: r.review, openingCash: Number(r.opening_cash), variance: r.variance === null ? null : Number(r.variance),
+      })),
+    };
+  }
+
   /** Menyimpan foto (data URL base64). Jenis dan ukuran dibaca dari byte gambar, bukan dari yang diklaim klien. */
   async setCashierPhoto(actor: Actor, id: string, dataUrl: string) {
     const [header, b64] = [dataUrl.slice(0, dataUrl.indexOf(',')), dataUrl.slice(dataUrl.indexOf(',') + 1)];
