@@ -3,6 +3,8 @@ import type { Assignment } from '../schedule/scheduleApi.ts';
 import type { FeeTier, FundFlow } from '../settings/settingsApi.ts';
 
 export interface ShiftState {
+  /** Foto profil kasir (data URL) atau null bila Owner belum mengunggah. */
+  photo: string | null;
   shift: {
     id: string; openedAt: string; openingCash: number;
     /** Jadwal yang dipakai membuka shift; autoCloseAt = batas penutupan otomatis bila kasir lupa menutup. */

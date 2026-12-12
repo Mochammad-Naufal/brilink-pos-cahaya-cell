@@ -103,7 +103,9 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
       const c = await newCashier(750_000);
       const bank = await newBank(10_000_000);
       expect((await c.trx(transfer(bank)).expect(409)).body.code).toBe('NO_OPEN_SHIFT');
-      expect((await c.shift().expect(200)).body.shift).toBeNull();
+      const idle = (await c.shift().expect(200)).body;
+      expect(idle.shift).toBeNull();
+      expect(idle.photo).toBeNull(); // belum ada foto profil
 
       const opened = await c.open().expect(201);
       expect(opened.body.shift.openingCash).toBe(750_000);

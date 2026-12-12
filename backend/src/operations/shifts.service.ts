@@ -96,7 +96,10 @@ export class ShiftsService {
       );
       if (a.rows[0]) assignment = { name: a.rows[0].name, startAt: a.rows[0].start_at, endAt: a.rows[0].end_at, autoCloseAt: a.rows[0].auto_close_at };
     }
+    const ph = await this.db.query<{ content_type: string; data: Buffer }>(`SELECT content_type, data FROM user_photos WHERE user_id = $1`, [userId]);
+    const photo = ph.rows[0] ? `data:${ph.rows[0].content_type};base64,${ph.rows[0].data.toString('base64')}` : null;
     return {
+      photo,
       shift: shift && { id: shift.id, openedAt: shift.opened_at, openingCash: Number(shift.opening_cash), assignment },
       drawer: { id: drawer.id, name: drawer.name, balance: Number(drawer.current_balance) },
       summary,

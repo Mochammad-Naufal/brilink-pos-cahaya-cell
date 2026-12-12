@@ -727,3 +727,13 @@ label.cursor-pointer:has(input[type="file"]):active,
 @media (prefers-reduced-motion: reduce) {
   .login-float, .login-float-slow, .login-shake { animation: none; }
 }
+
+/* Layar kasir: sheet naik dari bawah dan penanda navigasi yang bergeser (hanya merespons aksi kasir) */
+@keyframes sheet-up { from { transform: translateY(32px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes pill-in { from { transform: translateY(16px) scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
+.sheet-up { animation: sheet-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.pill-in { animation: pill-in 0.2s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .sheet-up, .pill-in { animation: none; }
+  .nav-dot { transition: none !important; }
+}

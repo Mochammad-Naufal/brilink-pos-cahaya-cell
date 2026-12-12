@@ -3,14 +3,17 @@ import { ApiError } from '../auth/api.ts';
 import { Card, ErrorNote, Field, MoneyInput, btnPrimary, errorText, inputCls, rupiah } from '../settings/ui.tsx';
 import { cashierApi, standardFeeFor, type CashierOptions, type CreateTransactionBody, type TransactionView } from './cashierApi.ts';
 
-const WARNINGS: Record<string, string> = {
-  CASH_BALANCE_NEGATIVE: 'Saldo kas yang dipakai menjadi minus. Transaksi tetap tercatat; periksa uang fisiknya.',
-};
-
 const newKey = () => crypto.randomUUID();
 
-export function TransactionForm({ options, onSaved }: { options: CashierOptions; onSaved: () => void }) {
-  const [serviceId, setServiceId] = useState(options.services[0]?.id ?? '');
+/**
+ * Form catat transaksi. Bila `serviceId` diberikan, layanan dipilih dari luar (daftar layanan di layar kasir)
+ * dan pilihan layanan di dalam form disembunyikan.
+ */
+export function TransactionForm({ options, serviceId: forcedService, onSaved }: {
+  options: CashierOptions; serviceId?: string; onSaved: (tx: TransactionView, warnings: string[]) => void;
+}) {
+  const [ownService, setServiceId] = useState(options.services[0]?.id ?? '');
+  const serviceId = forcedService ?? ownService;
   const [accountId, setAccountId] = useState('');
   const [amount, setAmount] = useState('');
   const [special, setSpecial] = useState(false);
@@ -25,7 +28,6 @@ export function TransactionForm({ options, onSaved }: { options: CashierOptions;
   const [key, setKey] = useState(newKey); // satu kunci per formulir; dipakai ulang bila kirim ulang
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ tx: TransactionView; warnings: string[] } | null>(null);
 
   const service = options.services.find((s) => s.id === serviceId);
   const principal = Number(amount || 0);
@@ -67,9 +69,8 @@ export function TransactionForm({ options, onSaved }: { options: CashierOptions;
     };
     try {
       const r = await cashierApi.create(body);
-      setDone({ tx: r.transaction, warnings: r.warnings });
       reset();
-      onSaved();
+      onSaved(r.transaction, r.warnings);
     } catch (e) {
       // Kunci tidak diganti: bila ternyata sudah tersimpan, kirim ulang tidak menggandakan.
       setError(e instanceof ApiError && e.code === 'NO_FEE_TIER' ? 'Nominal ini belum punya jenjang fee. Gunakan fee khusus.' : errorText(e));
@@ -84,19 +85,12 @@ export function TransactionForm({ options, onSaved }: { options: CashierOptions;
 
   return (
     <div className="space-y-3">
-      {done && (
-        <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
-          <p className="font-bold">Tersimpan: {done.tx.code}</p>
-          <p>{done.tx.serviceName} · {rupiah(done.tx.principalAmount)} · fee {rupiah(done.tx.actualFee)}</p>
-          {done.warnings.map((w) => <p key={w} className="mt-1 text-amber-700">{WARNINGS[w] ?? w}</p>)}
-        </div>
-      )}
       <Card className="space-y-3">
-        <Field label="Layanan">
+        {!forcedService && <Field label="Layanan">
           <select className={inputCls} value={serviceId} onChange={(e) => { setServiceId(e.target.value); setFeeAccountId(''); }}>
             {options.services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
-        </Field>
+        </Field>}
         <Field label="Rekening pokok" hint={cashGoesOut ? 'Rekening yang menerima uang dari pelanggan.' : 'Rekening yang dipakai untuk mengirim/membayar.'}>
           <select className={inputCls} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
             <option value="">Pilih rekening…</option>
