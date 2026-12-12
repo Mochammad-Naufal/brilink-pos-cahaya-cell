@@ -29,6 +29,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 function Detail({ t, onBack }: { t: HistoryItem; onBack: () => void }) {
   const reversed = t.status === 'REVERSED';
   const cashIn = t.fundFlow === 'CASH_IN_ACCOUNT_OUT';
+  const self = t.mode === 'SELF_TRANSFER';
   return (
     <div className="fx-slide mx-auto max-w-3xl space-y-3">
       <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-sm font-bold text-[#001E36] transition duration-150 hover:bg-white hover:shadow-sm active:scale-95 motion-reduce:transition-none">
@@ -39,6 +40,7 @@ function Detail({ t, onBack }: { t: HistoryItem; onBack: () => void }) {
           <h2 className="text-base font-extrabold text-[#001E36]">{t.serviceName}</h2>
           {reversed ? <Badge tone="slate">Dibatalkan</Badge> : <Badge tone="green">Berhasil</Badge>}
           {t.isSpecialFee && <Badge tone="amber">Fee khusus</Badge>}
+          {self && <Badge tone="slate">Transfer sendiri</Badge>}
         </div>
         <p className="text-xs text-slate-500">{t.code} · {waktu(t.occurredAt)} WIB</p>
         <p className={`pt-2 text-3xl font-extrabold tabular-nums ${reversed ? 'text-slate-400 line-through' : 'text-[#001E36]'}`}>{rupiah(t.principalAmount)}</p>
@@ -52,8 +54,10 @@ function Detail({ t, onBack }: { t: HistoryItem; onBack: () => void }) {
       <Card className="fx-fade !py-2">
         <p className="pt-2 text-xs font-extrabold text-slate-400">Uang</p>
         <dl className="divide-y divide-slate-100">
-          <Row label="Rekening pokok">{t.principalAccountName}</Row>
-          <Row label={cashIn ? 'Tunai diterima di' : 'Tunai dikeluarkan dari'}>{t.cashFromMain ? 'Kas Induk' : 'Laci saya'}</Row>
+          {self
+            ? <Row label="Uang pokok">Ditransfer pelanggan sendiri, tidak lewat agen</Row>
+            : <Row label="Rekening pokok">{t.principalAccountName ?? '—'}</Row>}
+          <Row label={self ? 'Fee tunai diterima di' : cashIn ? 'Tunai diterima di' : 'Tunai dikeluarkan dari'}>{t.cashFromMain ? 'Kas Induk' : 'Laci saya'}</Row>
           <Row label="Fee standar">{rupiah(t.standardFee)}</Row>
           <Row label="Fee dikenakan">{rupiah(t.actualFee)}</Row>
           {t.specialFeeNote && <Row label="Catatan fee khusus">{t.specialFeeNote}</Row>}
@@ -66,6 +70,7 @@ function Detail({ t, onBack }: { t: HistoryItem; onBack: () => void }) {
           <Row label="Nama pelanggan">{t.customerName ?? '—'}</Row>
           {t.customerPhone && <Row label="No. HP">{t.customerPhone}</Row>}
           {t.destinationAccount && <Row label="Rekening tujuan">{t.destinationAccount}</Row>}
+          {t.destinationName && <Row label="Nama penerima">{t.destinationName}</Row>}
           <Row label="Nomor referensi">{t.refNumber ?? '—'}</Row>
           <Row label="Catatan">{t.notes ?? '—'}</Row>
         </dl>
@@ -174,7 +179,7 @@ export function HistoryView({ refreshKey }: { refreshKey: number }) {
                     return (
                       <tr key={t.id} role="button" tabIndex={0} aria-label={`Lihat detail ${t.code}`} onClick={() => open(t.id)} onKeyDown={onKey(t.id)}
                         className={`cursor-pointer border-t border-slate-100 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#001E36] ${rev ? 'text-slate-400' : ''}`}>
-                        <td className="px-4 py-3 font-semibold text-[#001E36]"><span className={rev ? 'text-slate-400 line-through' : ''}>{t.serviceName}</span> {rev && <Badge tone="slate">Dibatalkan</Badge>}</td>
+                        <td className="px-4 py-3 font-semibold text-[#001E36]"><span className={rev ? 'text-slate-400 line-through' : ''}>{t.serviceName}</span> {rev && <Badge tone="slate">Dibatalkan</Badge>} {t.mode === 'SELF_TRANSFER' && <Badge tone="slate">sendiri</Badge>}</td>
                         <td className="px-4 py-3 text-slate-500">{t.code}</td>
                         <td className="px-4 py-3">{t.customerName ?? '—'}</td>
                         <td className={`px-4 py-3 text-right font-semibold tabular-nums ${rev ? 'line-through' : 'text-[#001E36]'}`}>{rupiah(t.principalAmount)}</td>

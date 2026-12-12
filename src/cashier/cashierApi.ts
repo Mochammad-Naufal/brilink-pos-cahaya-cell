@@ -42,12 +42,12 @@ export interface CashierOptions {
 export interface TransactionView {
   id: string; code: string; serviceName: string; principalAmount: number; actualFee: number; standardFee: number;
   isSpecialFee: boolean; specialFeeNote: string | null; feePaymentMethod: 'CASH' | 'TRANSFER' | null;
-  principalAccountName: string; customerName: string | null; refNumber: string | null;
+  principalAccountName: string | null; mode: 'HANDOVER' | 'SELF_TRANSFER'; customerName: string | null; refNumber: string | null;
   status: 'POSTED' | 'REVERSED'; occurredAt: string;
 }
 export interface HistoryItem extends TransactionView {
   fundFlow: FundFlow; cashAccountName: string; cashFromMain: boolean;
-  customerPhone: string | null; destinationAccount: string | null; notes: string | null;
+  customerPhone: string | null; destinationAccount: string | null; destinationName: string | null; notes: string | null;
   reversedAt: string | null; reversalReason: string | null;
 }
 export interface HistoryResult {
@@ -57,10 +57,10 @@ export interface HistoryResult {
   transactions: HistoryItem[];
 }
 export interface CreateTransactionBody {
-  idempotencyKey: string; serviceId: string; principalAccountId: string; principalAmount: number;
+  idempotencyKey: string; serviceId: string; mode: 'HANDOVER' | 'SELF_TRANSFER'; principalAccountId?: string; principalAmount: number;
   cashSource: 'OWN_DRAWER' | 'MAIN_CASH'; feeMode: 'STANDARD' | 'SPECIAL';
   specialFee?: number; specialFeeNote?: string; feePaymentMethod?: 'CASH' | 'TRANSFER'; feeAccountId?: string;
-  refNumber?: string; customerName?: string; notes?: string;
+  refNumber?: string; customerName: string; customerPhone: string; destinationAccount?: string; destinationName?: string; notes?: string;
 }
 export interface ClosingLine { accountId: string; name: string; category: string; expectedBalance: number }
 export interface CloseResult {
