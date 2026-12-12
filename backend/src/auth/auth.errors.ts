@@ -7,7 +7,8 @@ export type AuthErrorCode =
   | 'SESSION_INVALID'
   | 'PASSWORD_CHANGE_REQUIRED'
   | 'WRONG_CURRENT_PASSWORD'
-  | 'FORBIDDEN_ROLE';
+  | 'FORBIDDEN_ROLE'
+  | 'TOO_MANY_REQUESTS';
 
 /** Error dengan `code` stabil supaya frontend bisa membedakan kasusnya tanpa membaca teks pesan. */
 export function authError(status: HttpStatus, code: AuthErrorCode, message: string, extra: object = {}) {

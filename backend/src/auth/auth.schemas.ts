@@ -6,6 +6,11 @@ export const loginSchema = z.strictObject({
 });
 export type LoginDto = z.infer<typeof loginSchema>;
 
+export const forgotPasswordSchema = z.strictObject({
+  username: z.string().trim().min(1, 'Username wajib diisi').max(64),
+});
+export type ForgotPasswordDto = z.infer<typeof forgotPasswordSchema>;
+
 /** bcrypt hanya membaca 72 byte pertama, jadi batas dihitung dalam byte, bukan karakter. */
 const newPassword = z
   .string()

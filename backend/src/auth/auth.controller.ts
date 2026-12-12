@@ -5,10 +5,13 @@ import { AllowWhenPasswordChangeRequired, Public } from './auth.decorators.js';
 import { type AuthedRequest } from './auth.guard.js';
 import {
   type ChangePasswordDto,
+  type ForgotPasswordDto,
+  forgotPasswordSchema,
   type LoginDto,
   changePasswordSchema,
   loginSchema,
 } from './auth.schemas.js';
+import { PasswordResetService } from './password-reset.service.js';
 import { AuthService, type AuthResult, type ClientMeta } from './auth.service.js';
 import { authError } from './auth.errors.js';
 
@@ -21,6 +24,7 @@ const meta = (req: Request): ClientMeta => ({ ip: req.ip, userAgent: req.get('us
 export class AuthController {
   constructor(
     @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(PasswordResetService) private readonly resets: PasswordResetService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -55,6 +59,15 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     return this.respond(res, await this.auth.login(body.username, body.password, meta(req)));
+  }
+
+  /** Lupa password kasir: mencatat permintaan untuk Owner. Selalu menjawab sama agar username tidak bisa ditebak. */
+  @Public()
+  @Post('forgot-password')
+  @HttpCode(202)
+  async forgotPassword(@Body({ schema: forgotPasswordSchema }) body: ForgotPasswordDto, @Req() req: Request) {
+    await this.resets.requestForCashier(body.username, req.ip);
+    return { accepted: true, message: 'Jika username terdaftar, Owner akan diberi tahu untuk mereset password Anda.' };
   }
 
   @Public()

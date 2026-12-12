@@ -3,7 +3,7 @@ import { Avatar } from './Avatar.tsx';
 import { PhotoCropper } from './PhotoCropper.tsx';
 import { Drawer } from '../schedule/Drawer.tsx';
 import { CashierDetail } from './CashierDetail.tsx';
-import { accountLabel, accountTone, dateLong, LastShift, nextText, Pending, TodayBadge } from './shared.tsx';
+import { accountLabel, accountTone, dateLong, LastShift, nextText, Pending, ResetRequested, TodayBadge } from './shared.tsx';
 import { btnAccent, btnGhost, btnPrimary, rowHover, Spinner } from '../schedule/fx.tsx';
 import { scheduleApi } from '../schedule/scheduleApi.ts';
 import { Badge, Card, ErrorNote, errorText, Field, inputCls, MoneyInput, useLoad } from '../settings/ui.tsx';
@@ -133,7 +133,7 @@ export function CashierDataTab({ onChanged }: { onChanged?: () => void }) {
                             <p className="font-bold text-[#001E36]">{c.fullName}<span className="block text-[11px] font-normal text-slate-400">@{c.username}</span></p>
                           </div>
                         </td>
-                        <td className="px-2 py-2.5"><Badge tone={accountTone[c.accountStatus]}>{accountLabel[c.accountStatus]}</Badge></td>
+                        <td className="px-2 py-2.5"><div className="flex flex-col items-start gap-1"><Badge tone={accountTone[c.accountStatus]}>{accountLabel[c.accountStatus]}</Badge><ResetRequested c={c} /></div></td>
                         <td className="px-2 py-2.5"><TodayBadge c={c} /></td>
                         <td className="px-2 py-2.5 text-xs text-slate-600">{nextText(c)}</td>
                         <td className="px-2 py-2.5 text-xs text-slate-600"><LastShift c={c} /></td>
@@ -155,7 +155,7 @@ export function CashierDataTab({ onChanged }: { onChanged?: () => void }) {
                           <Avatar name={c.fullName} photo={c.photo} size={48} />
                           <p className="min-w-0 font-bold text-[#001E36]">{c.fullName}<span className="block truncate text-[11px] font-normal text-slate-400">@{c.username}</span></p>
                         </div>
-                        <div className="flex flex-col items-end gap-1"><Badge tone={accountTone[c.accountStatus]}>{accountLabel[c.accountStatus]}</Badge><TodayBadge c={c} /></div>
+                        <div className="flex flex-col items-end gap-1"><Badge tone={accountTone[c.accountStatus]}>{accountLabel[c.accountStatus]}</Badge><ResetRequested c={c} /><TodayBadge c={c} /></div>
                       </div>
                       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                         <dt className="text-slate-400">Berikutnya</dt><dd className="text-slate-700">{nextText(c)}</dd>

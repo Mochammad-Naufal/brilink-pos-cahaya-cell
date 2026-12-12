@@ -537,6 +537,17 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
       expect(after.lastShift).toMatchObject({ status: 'OPEN', closeType: 'MANUAL' });
     });
 
+    it('permintaan lupa password kasir tampil di ringkasan sampai Owner mereset password-nya', async () => {
+      const c = await newCashier();
+      const find = async () => (await ownerGet('cashiers-overview').expect(200)).body.cashiers.find((x: { id: string }) => x.id === c.id);
+      expect((await find()).resetRequestedAt).toBeNull();
+      const uname = (await pool.query(`SELECT username FROM users WHERE id = $1`, [c.id])).rows[0].username as string;
+      await request(http()).post('/api/v1/auth/forgot-password').send({ username: uname }).expect(202);
+      expect((await find()).resetRequestedAt).not.toBeNull();
+      await request(http()).post(`/api/v1/settings/cashiers/${c.id}/reset-password`).set(as(owner)).expect(200);
+      expect((await find()).resetRequestedAt).toBeNull();
+    });
+
     it('hanya Owner yang boleh melihat ringkasan kasir', async () => {
       const c = await newCashier();
       await request(http()).get('/api/v1/owner/cashiers-overview').set(as(c.token)).expect(403);

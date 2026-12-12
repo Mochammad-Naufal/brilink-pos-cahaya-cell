@@ -717,3 +717,13 @@ label.cursor-pointer:has(input[type="file"]):active,
   .fx-fade, .fx-slide, .fx-backdrop { animation: none; }
   .fx-spin { animation-duration: 2s; }
 }
+
+/* Halaman login: gerak pelan, hanya satu momen (ilustrasi melayang) dan getar singkat saat gagal */
+@keyframes login-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes login-shake { 0%, 100% { transform: translateX(0); } 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+.login-float { animation: login-float 6s ease-in-out infinite; }
+.login-float-slow { animation: login-float 8s ease-in-out infinite; animation-delay: -3s; }
+.login-shake { animation: login-shake 0.35s ease-in-out; }
+@media (prefers-reduced-motion: reduce) {
+  .login-float, .login-float-slow, .login-shake { animation: none; }
+}

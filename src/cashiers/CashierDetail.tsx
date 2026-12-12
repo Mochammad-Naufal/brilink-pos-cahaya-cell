@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar } from './Avatar.tsx';
 import { DeleteCashierDialog } from './DeleteCashierDialog.tsx';
 import { PhotoCropper } from './PhotoCropper.tsx';
-import { accountLabel, accountTone, dateLong, dayShort, TodayBadge } from './shared.tsx';
+import { accountLabel, accountTone, dateLong, dayShort, ResetRequested, TodayBadge } from './shared.tsx';
 import { btnAccent, btnGhost, btnPrimary, Spinner } from '../schedule/fx.tsx';
 import { hm, KIND_LABEL, scheduleApi, STATUS_CLS, STATUS_LABEL, type CashierOverview, type CashierShift } from '../schedule/scheduleApi.ts';
 import { settingsApi, type CashierWithPassword } from '../settings/settingsApi.ts';
@@ -136,7 +136,8 @@ function ManageAccount({ c, onChanged, onDeleted }: { c: CashierOverview; onChan
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div><p className="text-sm font-bold text-[#001E36]">Reset password</p><p className="text-[11px] text-slate-400">Membuat password sementara baru; kasir wajib menggantinya saat login.</p></div>
+          <div><p className="text-sm font-bold text-[#001E36]">Reset password</p><p className="text-[11px] text-slate-400">Membuat password sementara baru; kasir wajib menggantinya saat login.</p>
+            {c.resetRequestedAt && <p className="mt-1 text-[11px] font-semibold text-amber-700">Kasir meminta reset password pada {new Date(c.resetRequestedAt).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })} WIB.</p>}</div>
           {confirm === 'reset' ? (
             <div className="flex gap-2">
               <button className={btnAccent} disabled={busy} onClick={() => void run(async () => { setNotice(await settingsApi.resetPassword(c.id)); setConfirm(null); })}>Ya, reset password</button>
@@ -202,6 +203,7 @@ export function CashierDetail({ c, today, onBack, onChanged }: { c: CashierOverv
               <p className="truncate text-xs text-slate-400">@{c.username}</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 <Badge tone={accountTone[c.accountStatus]}>{accountLabel[c.accountStatus]}</Badge>
+                <ResetRequested c={c} />
                 {item?.lockedUntil && <Badge tone="amber">Terkunci sementara</Badge>}
                 {item?.mustChangePassword && <Badge tone="amber">Belum ganti password</Badge>}
                 {item?.hasOpenShift && <Badge tone="green">Shift berjalan</Badge>}

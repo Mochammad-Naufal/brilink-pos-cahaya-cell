@@ -150,6 +150,7 @@ export class CashiersService {
       );
       if (rowCount === 0) throw appError(404, 'NOT_FOUND', 'Kasir tidak ditemukan');
       await this.revokeSessions(tx, id, 'password_reset');
+      await tx.query(`UPDATE password_reset_requests SET resolved_at = now(), resolved_by_user_id = $2 WHERE user_id = $1 AND resolved_at IS NULL`, [id, actor.userId]);
       const [cashier] = await this.load(tx, actor.businessId, id);
       await writeAudit(tx, { ...actor, actorUserId: actor.userId, action: 'settings.cashier.reset_password', entityType: 'user', entityId: id });
       return { cashier, temporaryPassword };

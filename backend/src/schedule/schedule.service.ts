@@ -390,7 +390,7 @@ export class ScheduleService {
         id: string; username: string; full_name: string; phone: string | null; account_status: 'ACTIVE' | 'INACTIVE' | 'LOCKED'; created_at: Date;
         next_name: string | null; next_start: Date | null; next_end: Date | null;
         last_opened: Date | null; last_closed: Date | null; last_status: 'OPEN' | 'CLOSED' | null; last_close_type: 'MANUAL' | 'AUTO' | null;
-        pending_review: number; tx_count: number; photo_type: string | null; photo_data: Buffer | null;
+        pending_review: number; tx_count: number; reset_requested_at: Date | null; photo_type: string | null; photo_data: Buffer | null;
       }>(
         `SELECT u.id, u.username, u.full_name, u.phone, u.account_status, u.created_at,
                 nx.name next_name, nx.start_at next_start, nx.end_at next_end,
@@ -398,6 +398,7 @@ export class ScheduleService {
                 (SELECT count(*)::int FROM shifts s WHERE s.cashier_user_id = u.id AND s.status = 'CLOSED'
                     AND (s.has_variance OR s.close_type = 'AUTO') AND s.owner_review_status <> 'RESOLVED') pending_review,
                 (SELECT count(*)::int FROM transactions t WHERE t.cashier_user_id = u.id AND t.status = 'POSTED') tx_count,
+                (SELECT r.requested_at FROM password_reset_requests r WHERE r.user_id = u.id AND r.resolved_at IS NULL) reset_requested_at,
                 ph.content_type photo_type, ph.data photo_data
            FROM users u
            LEFT JOIN user_photos ph ON ph.user_id = u.id
@@ -429,7 +430,7 @@ export class ScheduleService {
           next: c.next_name ? { name: c.next_name, startAt: c.next_start, endAt: c.next_end } : null,
           todayStatus: st ?? (off ? 'DAY_OFF' : 'NO_SCHEDULE'), todayDayOff: off ?? null,
           lastShift: c.last_opened ? { openedAt: c.last_opened, closedAt: c.last_closed, status: c.last_status, closeType: c.last_close_type } : null,
-          pendingReview: c.pending_review, transactionCount: c.tx_count,
+          pendingReview: c.pending_review, transactionCount: c.tx_count, resetRequestedAt: c.reset_requested_at,
           photo: c.photo_data && c.photo_type ? `data:${c.photo_type};base64,${c.photo_data.toString('base64')}` : null,
         };
       }),

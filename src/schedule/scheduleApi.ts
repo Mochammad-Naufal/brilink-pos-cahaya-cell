@@ -15,7 +15,7 @@ export interface CashierOverview {
   next: { name: string; startAt: string; endAt: string } | null;
   todayStatus: TodayStatus; todayDayOff: DayOffKind | null;
   lastShift: { openedAt: string; closedAt: string | null; status: 'OPEN' | 'CLOSED'; closeType: 'MANUAL' | 'AUTO' } | null;
-  pendingReview: number; transactionCount: number; photo: string | null;
+  pendingReview: number; transactionCount: number; photo: string | null; resetRequestedAt: string | null;
 }
 export interface CashierShift {
   id: string; openedAt: string; closedAt: string | null; status: 'OPEN' | 'CLOSED'; closeType: 'MANUAL' | 'AUTO';

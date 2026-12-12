@@ -84,6 +84,12 @@ export async function login(username: string, password: string): Promise<AuthUse
   return data.user;
 }
 
+/** Lupa password kasir: mencatat permintaan untuk Owner. Jawaban selalu sama, ada atau tidaknya username. */
+export async function forgotPassword(username: string): Promise<void> {
+  const res = await post('/auth/forgot-password', { username });
+  await parse<unknown>(res);
+}
+
 export async function logout(): Promise<void> {
   try {
     await post('/auth/logout');

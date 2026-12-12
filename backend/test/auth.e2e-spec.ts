@@ -291,4 +291,34 @@ describe.skipIf(!url)('Auth (e2e)', () => {
     const sensitive = await pool.query(`SELECT 1 FROM audit_logs WHERE actor_user_id = $1 AND new_values::text ILIKE ANY (ARRAY['%password%', '%token%'])`, [u.id]);
     expect(sensitive.rowCount).toBe(0);
   });
+
+  describe('lupa password kasir', () => {
+    const forgot = (username: string) => request(server()).post('/api/v1/auth/forgot-password').send({ username });
+    const open = async (id: string) => (await pool.query(`SELECT count(*)::int n FROM password_reset_requests WHERE user_id = $1 AND resolved_at IS NULL`, [id])).rows[0].n as number;
+
+    it('mencatat satu permintaan terbuka per kasir dan menjawab sama untuk username tak dikenal', async () => {
+      const u = await makeUser();
+      const a = await forgot(u.username).expect(202);
+      await forgot(u.username.toUpperCase()).expect(202); // huruf besar/kecil tidak dibedakan, tidak menumpuk
+      expect(await open(u.id)).toBe(1);
+      const unknown = await forgot(`tidak_ada_${randomBytes(4).toString('hex')}`).expect(202);
+      expect(unknown.body).toEqual(a.body);
+      const audit = await pool.query(`SELECT action FROM audit_logs WHERE actor_user_id = $1 AND action = 'auth.password_reset_requested'`, [u.id]);
+      expect(audit.rowCount).toBe(1);
+    });
+
+    it('akun Owner tidak bisa meminta lewat jalur ini, tetapi jawabannya sama', async () => {
+      const o = await makeUser({ role: 'OWNER' });
+      await forgot(o.username).expect(202);
+      expect(await open(o.id)).toBe(0);
+    });
+
+    it('dibatasi per username', async () => {
+      const u = await makeUser();
+      await forgot(u.username).expect(202);
+      await forgot(u.username).expect(202);
+      await forgot(u.username).expect(202);
+      expect((await forgot(u.username).expect(429)).body.code).toBe('TOO_MANY_REQUESTS');
+    });
+  });
 });

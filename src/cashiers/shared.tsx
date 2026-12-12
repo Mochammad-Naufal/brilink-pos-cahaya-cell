@@ -21,3 +21,7 @@ export function LastShift({ c }: { c: CashierOverview }) {
   return <>{dayShort(l.openedAt)}{l.closeType === 'AUTO' && <> <Badge tone="amber">tutup otomatis</Badge></>}</>;
 }
 export const Pending = ({ n }: { n: number }) => (n > 0 ? <span className="inline-block rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">{n}</span> : <span className="text-slate-400">—</span>);
+
+/** Kasir menekan Lupa Password di halaman login; hilang setelah Owner mereset password-nya. */
+export const ResetRequested = ({ c }: { c: { resetRequestedAt: string | null } }) =>
+  c.resetRequestedAt ? <Badge tone="amber">Minta reset password</Badge> : null;
