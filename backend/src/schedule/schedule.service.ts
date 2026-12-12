@@ -521,4 +521,26 @@ export class ScheduleService {
       )).rows.map((r) => ({ date: r.off_date, kind: r.kind, note: r.note })),
     };
   }
+
+  /** Riwayat kehadiran kasir sendiri: jadwal yang sudah dipakai (hadir/terlambat) atau sudah lewat tanpa buka shift (tidak hadir). */
+  async myAttendance(userId: string, days = 30) {
+    const span = Math.min(Math.max(Math.trunc(days) || 30, 1), 93);
+    const { rows } = await this.db.query<AssignmentRow>(
+      `${ASSIGNMENT_SELECT}
+        WHERE a.cashier_user_id = $1 AND a.cancelled_at IS NULL
+          AND a.start_at >= now() - make_interval(days => $2::int) AND (at.checked_in_at IS NOT NULL OR a.end_at < now())
+        ORDER BY a.start_at DESC`,
+      [userId, span],
+    );
+    const items = rows.map(present);
+    return {
+      days: span,
+      summary: {
+        present: items.filter((i) => i.status === 'PRESENT').length,
+        late: items.filter((i) => i.status === 'LATE').length,
+        absent: items.filter((i) => i.status === 'ABSENT').length,
+      },
+      items,
+    };
+  }
 }

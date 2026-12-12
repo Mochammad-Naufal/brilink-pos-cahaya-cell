@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../auth/api.ts';
 import { Card, ErrorNote, btnPrimary, errorText, rupiah, useLoad } from '../settings/ui.tsx';
+import { ScheduleTab } from './ScheduleTab.tsx';
 import { HistoryView } from './HistoryView.tsx';
 import { CloseShift } from './CloseShift.tsx';
 import { TransactionForm } from './TransactionForm.tsx';
-import { hm, STATUS_CLS, STATUS_LABEL } from '../schedule/scheduleApi.ts';
-import { longDate } from '../utils/dates.ts';
+import { hm } from '../schedule/scheduleApi.ts';
 import { cashierApi, type TransactionView } from './cashierApi.ts';
 import { BrandMark } from '../auth/BrandMark.tsx';
 import { BottomSheet } from './BottomSheet.tsx';
@@ -18,30 +18,6 @@ import { useMedia } from './useMedia.ts';
 const WARNINGS: Record<string, string> = {
   CASH_BALANCE_NEGATIVE: 'Saldo kas yang dipakai menjadi minus. Transaksi tetap tercatat; periksa uang fisiknya.',
 };
-
-const jakartaDay = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
-
-/** Daftar jadwal mendatang kasir. */
-function ScheduleView() {
-  const sched = useLoad(() => cashierApi.schedule());
-  const s = sched.data;
-  if (sched.error) return <ErrorNote text={sched.error} />;
-  if (!s) return <p className="text-sm text-slate-500">Memuat jadwal…</p>;
-  if (s.upcoming.length === 0) return <Card><p className="text-sm text-slate-600">Belum ada jadwal. Hubungi Owner untuk jadwal shift Anda.</p></Card>;
-  return (
-    <Card className="!p-0 divide-y divide-slate-100">
-      {s.upcoming.map((a) => (
-        <div key={a.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
-          <div>
-            <p className="font-semibold text-[#001E36]">{a.name}{a.source === 'AD_HOC' ? ' ⚡' : ''}</p>
-            <p className="text-xs text-slate-500">{longDate(jakartaDay(a.startAt))} · {hm(a.startAt)}–{hm(a.endAt)} WIB</p>
-          </div>
-          <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${STATUS_CLS[a.status]}`}>{STATUS_LABEL[a.status]}</span>
-        </div>
-      ))}
-    </Card>
-  );
-}
 
 /** Absen + buka shift: hanya aktif pada jadwal kasir (mulai 30 menit sebelum jam mulai). */
 function StartShift({ balance, recentAutoClose, onOpened }: { balance: number; recentAutoClose: boolean; onOpened: () => Promise<void> }) {
@@ -174,7 +150,7 @@ export function CashierApp() {
         )}
 
         {s && tab === 'riwayat' && <div className="mx-auto max-w-5xl"><HistoryView refreshKey={stamp} /></div>}
-        {s && tab === 'jadwal' && <div className="mx-auto max-w-3xl"><ScheduleView /></div>}
+        {s && tab === 'jadwal' && <div className="mx-auto max-w-5xl"><ScheduleTab onOpenShift={() => setTab('catat')} /></div>}
         {s && tab === 'tutup' && (
           <div className="mx-auto max-w-3xl">
             {s.shift

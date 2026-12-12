@@ -1,5 +1,5 @@
 import { apiJson } from '../auth/api.ts';
-import type { Assignment } from '../schedule/scheduleApi.ts';
+import type { Assignment, DayOffKind } from '../schedule/scheduleApi.ts';
 import type { FeeTier, FundFlow } from '../settings/settingsApi.ts';
 
 export interface ShiftState {
@@ -21,6 +21,13 @@ export interface MySchedule {
   reason: { code: string; message: string } | null;
   next: { name: string; startAt: string; endAt: string; opensAt: string } | null;
   upcoming: Assignment[];
+  /** Libur, cuti, sakit, atau izin dari hari ini sampai 7 hari ke depan. */
+  dayOffs: { date: string; kind: DayOffKind; note: string | null }[];
+}
+export interface MyAttendance {
+  days: number;
+  summary: { present: number; late: number; absent: number };
+  items: Assignment[];
 }
 export interface CashierOptions {
   services: { id: string; name: string; fundFlow: FundFlow; feeFollowsPrincipalAccount: boolean; tiers: FeeTier[] }[];
@@ -59,6 +66,7 @@ export interface CloseResult {
 export const cashierApi = {
   shift: () => apiJson<ShiftState>('/cashier/shift'),
   schedule: () => apiJson<MySchedule>('/cashier/schedule'),
+  attendance: (days = 30) => apiJson<MyAttendance>(`/cashier/attendance?days=${days}`),
   openShift: () => apiJson<ShiftState>('/cashier/shift/open', { method: 'POST' }),
   options: () => apiJson<CashierOptions>('/cashier/options'),
   create: (b: CreateTransactionBody) =>

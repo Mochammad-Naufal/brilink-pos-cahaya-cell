@@ -57,6 +57,7 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
       open: () => request(http()).post('/api/v1/cashier/shift/open').set(as(token)),
       shift: () => request(http()).get('/api/v1/cashier/shift').set(as(token)),
       schedule: () => request(http()).get('/api/v1/cashier/schedule').set(as(token)),
+      attendance: (q = '') => request(http()).get(`/api/v1/cashier/attendance${q}`).set(as(token)),
       trx: (body: object) => request(http()).post('/api/v1/cashier/transactions').set(as(token)).send({ idempotencyKey: randomUUID(), ...body }),
     };
   }
@@ -631,5 +632,31 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
     expect(s.assignment).toMatchObject({ name: 'Uji', lateMinutes: 10 });
     expect(s.upcoming).toHaveLength(1);
     expect(s.upcoming[0].status).toBe('WAITING');
+  });
+
+  it('riwayat absensi kasir: hadir/terlambat/tidak hadir dihitung, hanya milik sendiri, Owner ditolak', async () => {
+    const c = await newCashier();
+    const other = await newCashier();
+    await rawAssignment(c.id, '-5 hours', '-1 hour'); // lewat tanpa absen
+    // rawAssignment membatalkan jadwal lama, jadi jadwal kedua disisipkan langsung (tanpa tumpang tindih dengan yang pertama).
+    await pool.query(
+      `INSERT INTO shift_assignments (business_id, outlet_id, cashier_user_id, name, work_date, start_at, end_at, source, note, created_by_user_id)
+       SELECT business_id, outlet_id, id, 'Uji', current_date, now() - interval '10 minutes', now() + interval '5 hours', 'AD_HOC', 'uji', $2 FROM users WHERE id = $1`,
+      [c.id, ownerId],
+    );
+    await c.open().expect(201); // absen terlambat 10 menit
+    await rawAssignment(other.id, '-5 hours', '-1 hour');
+
+    const a = (await c.attendance().expect(200)).body;
+    expect(a.days).toBe(30);
+    expect(a.summary).toEqual({ present: 0, late: 1, absent: 1 });
+    expect(a.items).toHaveLength(2);
+    expect(a.items[0]).toMatchObject({ status: 'LATE', lateMinutes: 10 });
+    expect(a.items[1]).toMatchObject({ status: 'ABSENT' });
+    expect(a.items.every((i: { cashierUserId: string }) => i.cashierUserId === c.id)).toBe(true);
+    expect((await c.attendance('?days=1000').expect(200)).body.days).toBe(93);
+
+    await request(http()).get('/api/v1/cashier/attendance').set(as(owner)).expect(403);
+    await request(http()).get('/api/v1/cashier/attendance').expect(401);
   });
 });
