@@ -130,12 +130,29 @@ export interface JournalLine {
 export interface PostJournalInput {
   businessId: string;
   outletId: string;
-  kind: 'STANDARD' | 'ADJUSTMENT';
-  source: 'TRANSACTION' | 'SHIFT_VARIANCE' | 'COMMISSION_SETTLEMENT';
+  kind: 'STANDARD' | 'ADJUSTMENT' | 'REVERSAL';
+  source: 'TRANSACTION' | 'SHIFT_VARIANCE' | 'COMMISSION_SETTLEMENT' | 'FINANCE_ENTRY' | 'FINANCE_ENTRY_REVERSAL';
   sourceId: string;
+  /** Tanggal jurnal (YYYY-MM-DD, zona outlet). Kosong = hari ini. */
+  entryDate?: string;
+  /** Wajib untuk kind REVERSAL: jurnal asal yang dibalik (maksimal satu pembalik per jurnal). */
+  reversesJournalId?: string;
   description: string;
   actorUserId: string;
   lines: JournalLine[];
+}
+
+/** Kode akun pembukuan kategori Keuangan: pemasukan lain 4201+, pengeluaran 6001+. */
+export async function nextCategoryCoaCode(db: Queryable, businessId: string, kind: 'INCOME' | 'EXPENSE'): Promise<string> {
+  await db.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`coa:${businessId}`]);
+  const [lo, hi, start] = kind === 'INCOME' ? [4200, 4999, 4200] : [6000, 6999, 6000];
+  const { rows } = await db.query<{ max: string | null }>(
+    `SELECT max(code::int) AS max FROM chart_of_accounts WHERE business_id = $1 AND code ~ '^[0-9]{4}$' AND code::int BETWEEN $2 AND $3`,
+    [businessId, lo, hi],
+  );
+  const next = (rows[0].max ? Number(rows[0].max) : start) + 1;
+  if (next > hi) throw appError(409, 'TOO_MANY_CATEGORIES', 'Jumlah kategori sudah mencapai batas.');
+  return String(next);
 }
 
 export type SystemCoa = 'FEE_REVENUE' | 'FEE_IN_REVENUE' | 'COMMISSION_RECEIVABLE' | 'ADMIN_FEE_EXPENSE' | 'VARIANCE';
@@ -190,9 +207,9 @@ export async function postJournal(db: Queryable, input: PostJournalInput) {
   const number = await nextNumber(db, input.businessId, 'JRN', localPeriod());
   const journal = await db.query<{ id: string }>(
     `INSERT INTO journal_entries
-       (business_id, outlet_id, journal_number, entry_date, kind, source_type, source_id, description, total_amount, created_by_user_id)
-     VALUES ($1, $2, $3, ${LOCAL_DATE_SQL}, $4::"JournalKind", $5::"JournalSource", $6, $7, $8, $9) RETURNING id`,
-    [input.businessId, input.outletId, number, input.kind, input.source, input.sourceId, input.description, debit, input.actorUserId],
+       (business_id, outlet_id, journal_number, entry_date, kind, source_type, source_id, reverses_journal_id, description, total_amount, created_by_user_id)
+     VALUES ($1, $2, $3, COALESCE($10::date, ${LOCAL_DATE_SQL}), $4::"JournalKind", $5::"JournalSource", $6, $11, $7, $8, $9) RETURNING id`,
+    [input.businessId, input.outletId, number, input.kind, input.source, input.sourceId, input.description, debit, input.actorUserId, input.entryDate ?? null, input.reversesJournalId ?? null],
   );
   const journalId = journal.rows[0].id;
 

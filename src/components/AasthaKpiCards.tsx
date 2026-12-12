@@ -96,7 +96,7 @@ export const AasthaKpiCards: React.FC<AasthaKpiCardsProps> = ({
           <div className="text-lg md:text-xl font-extrabold text-[#FF6600] tabular-nums tracking-tight">
             {formatIDR(kpis.estimatedProfit)}
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Sharing fee & fee jasa</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">Fee luar + komisi BRI − fee dalam</div>
         </div>
       </div>
     </div>

@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { 
   LayoutGrid, 
   CreditCard, 
-  FileText, 
+
   Settings, 
   LogOut, 
   X,
@@ -71,11 +71,6 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
       groupLabel: 'Operasional',
       items: [
         {
-          id: 'transactions',
-          label: 'Transaksi',
-          icon: <FileText className="w-5 h-5 stroke-[2.2]" />,
-        },
-        {
           id: 'reports',
           label: 'Laporan Kas',
           icon: <CreditCard className="w-5 h-5 stroke-[2.2]" />,
@@ -97,9 +92,8 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
         },
         {
           id: 'finance',
-          label: 'Manajemen Keuangan',
+          label: 'Keuangan',
           icon: <Landmark className="w-5 h-5 stroke-[2.2]" />,
-          badge: 'Segera',
         },
       ],
     },
@@ -218,7 +212,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
   // Handle item click
   const handleItemClick = (id: string) => {
     // Items with 'Segera' badge are upcoming features
-    const comingSoonIds = ['finance', 'activity'];
+    const comingSoonIds = ['activity'];
     if (comingSoonIds.includes(id)) {
       alert(`Fitur "${navGroups.flatMap(g => g.items).find(i => i.id === id)?.label}" akan tersedia pada pembaruan berikutnya.`);
     } else if (id === 'logout') {
@@ -272,7 +266,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
                 <div className="space-y-0.5">
                   {group.items.map((item) => {
                     const isActive = activeNav === item.id;
-                    const isComingSoon = ['finance', 'activity', 'settings'].includes(item.id);
+                    const isComingSoon = ['activity'].includes(item.id);
                     return (
                       <button
                         key={item.id}
@@ -414,7 +408,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
                     <div className="space-y-1">
                       {group.items.map((item) => {
                         const isActive = activeNav === item.id;
-                        const isComingSoon = ['finance', 'activity', 'settings'].includes(item.id);
+                        const isComingSoon = ['activity'].includes(item.id);
                         return (
                           <button
                             key={item.id}

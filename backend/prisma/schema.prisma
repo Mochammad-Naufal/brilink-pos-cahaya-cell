@@ -111,6 +111,8 @@ enum JournalSource {
   SHIFT_VARIANCE
   MANUAL_ADJUSTMENT
   COMMISSION_SETTLEMENT
+  FINANCE_ENTRY
+  FINANCE_ENTRY_REVERSAL
 }
 
 enum EntrySide {
@@ -153,6 +155,8 @@ model Business {
 
   @@map("businesses")
   commissionSettlements CommissionSettlement[]
+  financeCategories  FinanceCategory[]
+  financeEntries     FinanceEntry[]
 }
 
 model Outlet {
@@ -182,6 +186,7 @@ model Outlet {
   @@unique([businessId, code])
   @@index([businessId, isActive])
   @@map("outlets")
+  financeEntries FinanceEntry[]
 }
 
 // ───────────────────────── Pengguna & sesi ─────────────────────────
@@ -234,6 +239,7 @@ model User {
   @@index([businessId, role, accountStatus])
   @@map("users")
   commissionSettlements CommissionSettlement[]
+  financeEntries FinanceEntry[]
 }
 
 model UserSession {
@@ -272,6 +278,7 @@ model ChartOfAccount {
   business           Business              @relation(fields: [businessId], references: [id])
   operationalAccount OperationalAccount?
   ledgerEntries      LedgerEntry[]
+  financeCategories  FinanceCategory[]
 
   @@unique([businessId, code])
   @@map("chart_of_accounts")
@@ -317,6 +324,7 @@ model OperationalAccount {
   @@index([businessId, category, isActive])
   @@map("operational_accounts")
   commissionSettlements CommissionSettlement[]
+  financeEntries FinanceEntry[]
 }
 
 model JournalEntry {
@@ -343,6 +351,8 @@ model JournalEntry {
   reversedBy      JournalEntry?   @relation("JournalReversal")
 
   ledgerEntries           LedgerEntry[]
+  financeJournal          FinanceEntry[]          @relation("FinanceJournal")
+  financeReversalJournal  FinanceEntry[]          @relation("FinanceReversalJournal")
   txJournal               Transaction[]           @relation("TxJournal")
   txReversalJournal       Transaction[]           @relation("TxReversalJournal")
   transferJournal         AccountTransfer[]       @relation("TransferJournal")
@@ -798,4 +808,53 @@ model CommissionSettlement {
 
   @@index([businessId, settledOn])
   @@map("commission_settlements")
+}
+
+/// Kategori pemasukan/pengeluaran yang diatur Owner; tiap kategori punya satu akun pembukuan.
+model FinanceCategory {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId   String   @map("business_id") @db.Uuid
+  /// INCOME atau EXPENSE.
+  kind         String
+  name         String
+  coaAccountId String   @map("coa_account_id") @db.Uuid
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business Business         @relation(fields: [businessId], references: [id])
+  coa      ChartOfAccount   @relation(fields: [coaAccountId], references: [id])
+  entries  FinanceEntry[]
+
+  @@map("finance_categories")
+}
+
+/// Pemasukan/pengeluaran di luar transaksi kasir. Salah catat dikoreksi dengan pembatalan (jurnal pembalik).
+model FinanceEntry {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId             String    @map("business_id") @db.Uuid
+  outletId               String    @map("outlet_id") @db.Uuid
+  kind                   String
+  categoryId             String    @map("category_id") @db.Uuid
+  accountId              String    @map("account_id") @db.Uuid
+  amount                 BigInt
+  entryDate              DateTime  @map("entry_date") @db.Date
+  note                   String?
+  journalEntryId         String    @map("journal_entry_id") @db.Uuid
+  reversalJournalEntryId String?   @map("reversal_journal_entry_id") @db.Uuid
+  status                 String    @default("POSTED")
+  reversedAt             DateTime? @map("reversed_at") @db.Timestamptz(6)
+  reversalReason         String?   @map("reversal_reason")
+  createdByUserId        String    @map("created_by_user_id") @db.Uuid
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business        Business           @relation(fields: [businessId], references: [id])
+  outlet          Outlet             @relation(fields: [outletId], references: [id])
+  category        FinanceCategory    @relation(fields: [categoryId], references: [id])
+  account         OperationalAccount @relation(fields: [accountId], references: [id])
+  journal         JournalEntry       @relation("FinanceJournal", fields: [journalEntryId], references: [id])
+  reversalJournal JournalEntry?      @relation("FinanceReversalJournal", fields: [reversalJournalEntryId], references: [id])
+  createdBy       User               @relation(fields: [createdByUserId], references: [id])
+
+  @@index([businessId, entryDate])
+  @@map("finance_entries")
 }

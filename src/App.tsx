@@ -31,7 +31,6 @@ import { AasthaOperationalWidgets } from './components/AasthaRightWidgets';
 import { OwnerAttentionCenter } from './components/OwnerAttentionCenter';
 import { CashReportView } from './components/views/CashReportView';
 import { BusinessPerformanceView } from './components/views/BusinessPerformanceView';
-import { TransactionsView } from './components/views/TransactionsView';
 import { CashierManagementView } from './components/views/CashierManagementView';
 import { AdaptiveNavigationRail } from './components/AdaptiveNavigationRail';
 
@@ -41,6 +40,7 @@ import { AttentionActionModal } from './components/AttentionActionModal';
 import { CustomDateRangeModal } from './components/CustomDateRangeModal';
 import { useAuth } from './auth/AuthContext.tsx';
 import { SettingsView } from './settings/SettingsView.tsx';
+import { FinanceView } from './finance/FinanceView.tsx';
 
 /** Halaman di luar cakupan MVP yang masih memakai angka contoh. */
 function SampleDataNotice() {
@@ -369,7 +369,7 @@ export default function App() {
               {/* Greeting / Page Title */}
               {activeNav !== 'analytics' && (
                 <h1 className="text-base sm:text-xl lg:text-2xl font-extrabold text-[#001E36] tracking-tight truncate pl-0.5 sm:pl-2">
-                  {activeNav === 'reports' ? 'Laporan Kas' : activeNav === 'cashiers' ? 'Manajemen Kasir' : activeNav === 'transactions' ? 'Daftar Transaksi' : activeNav === 'settings' ? 'Pengaturan' : `Selamat Pagi, ${firstName}!`}
+                  {activeNav === 'reports' ? 'Laporan Kas' : activeNav === 'cashiers' ? 'Manajemen Kasir' : activeNav === 'transactions' || activeNav === 'finance' ? 'Keuangan' : activeNav === 'settings' ? 'Pengaturan' : `Selamat Pagi, ${firstName}!`}
                 </h1>
               )}
             </div>
@@ -468,7 +468,7 @@ export default function App() {
         <div className="w-full max-w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex gap-4 md:gap-5 items-start">
           {/* Adaptive Floating Navigation Rail (84px -> 232px Floating Overlay) */}
           <AdaptiveNavigationRail
-            activeNav={activeNav}
+            activeNav={activeNav === 'transactions' ? 'finance' : activeNav}
             onNavChange={(id) => {
               setActiveNav(id);
             }}
@@ -514,15 +514,13 @@ export default function App() {
                   outlets={outlets}
                 />
               </>
-            ) : activeNav === 'transactions' ? (
-              <TransactionsView
-                transactions={transactions}
-                outlets={outlets}
-                accounts={accounts}
-                selectedOutletId={selectedOutletId}
-                selectedPeriod={selectedPeriod}
-                navigationContext={navigationContext}
-                isLoading={loading}
+            ) : activeNav === 'transactions' || activeNav === 'finance' ? (
+              <FinanceView
+                key={activeNav}
+                initialTab={activeNav === 'transactions' ? 'transactions' : 'cash'}
+                transactionsProps={{
+                  transactions, outlets, accounts, selectedOutletId, selectedPeriod, navigationContext, isLoading: loading,
+                }}
               />
             ) : activeNav === 'cashiers' ? (
               <CashierManagementView
