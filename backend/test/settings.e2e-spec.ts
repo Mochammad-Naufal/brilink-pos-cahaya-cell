@@ -245,6 +245,69 @@ describe.skipIf(!url)('Pengaturan master data (e2e)', () => {
       await post('/settings/cashiers', { fullName: 'B', username: `ok_${rand()}` }).expect(400);
     });
 
+    describe('hapus akun kasir (hanya yang belum punya riwayat)', () => {
+      const del = (id: string, confirmUsername: string, token = owner) =>
+        request(http()).delete(`/api/v1/settings/cashiers/${id}`).set(as(token)).send({ confirmUsername });
+
+      it('menghapus kasir baru: saldo awal dibalik lewat jurnal pembalik, laci dinonaktifkan, tercatat di audit', async () => {
+        const made = await newCashier({ openingCash: 250_000 });
+        const id = made.cashier.id;
+        await del(id, made.username).expect(200);
+        expect((await pool.query(`SELECT 1 FROM users WHERE id = $1`, [id])).rowCount).toBe(0);
+        const acc = (await pool.query(`SELECT id, current_balance, is_active, cashier_user_id FROM operational_accounts WHERE name LIKE $1`, [`Laci Kasir ${made.username}%`])).rows[0];
+        expect(acc).toMatchObject({ current_balance: '0', is_active: false, cashier_user_id: null });
+        const j = await pool.query(`SELECT kind, source_type, total_amount::text t FROM journal_entries WHERE source_id = $1 ORDER BY created_at`, [acc.id]);
+        expect(j.rows.map((r: { kind: string }) => r.kind)).toEqual(['STANDARD', 'REVERSAL']);
+        expect(j.rows[1].t).toBe('250000');
+        const sum = await pool.query(`SELECT sum(CASE side WHEN 'DEBIT' THEN amount ELSE -amount END)::text s FROM ledger_entries WHERE operational_account_id = $1`, [acc.id]);
+        expect(sum.rows[0].s).toBe('0');
+        const audit = await pool.query(`SELECT old_values FROM audit_logs WHERE action = 'settings.cashier.delete' AND entity_id = $1`, [id]);
+        expect(audit.rowCount).toBe(1);
+        expect(audit.rows[0].old_values).toMatchObject({ username: made.username, openingCash: 250000 });
+      });
+
+      it('kasir tanpa kas awal: laci dan akun pembukuannya ikut terhapus; username bisa dipakai lagi', async () => {
+        const made = await newCashier();
+        await del(made.cashier.id, made.username.toUpperCase()).expect(200);
+        expect((await pool.query(`SELECT 1 FROM operational_accounts WHERE name = $1`, [`Laci Kasir ${made.username}`])).rowCount).toBe(0);
+        expect((await pool.query(`SELECT 1 FROM chart_of_accounts WHERE name = $1`, [`Laci Kasir ${made.username}`])).rowCount).toBe(0);
+        await post('/settings/cashiers', { fullName: 'Pengganti', username: made.username }).expect(201);
+      });
+
+      it('username konfirmasi salah ditolak di server dan akun tetap ada', async () => {
+        const made = await newCashier();
+        expect((await del(made.cashier.id, 'salah').expect(400)).body.code).toBe('CONFIRM_MISMATCH');
+        await request(http()).delete(`/api/v1/settings/cashiers/${made.cashier.id}`).set(as(owner)).send({}).expect(400);
+        expect((await pool.query(`SELECT 1 FROM users WHERE id = $1`, [made.cashier.id])).rowCount).toBe(1);
+      });
+
+      it('kasir yang pernah login (punya riwayat) tidak bisa dihapus; sarannya Nonaktifkan', async () => {
+        const made = await newCashier({ openingCash: 100_000 });
+        await request(http()).post('/api/v1/auth/login').send({ username: made.username, password: made.temporaryPassword }).expect(200);
+        const res = await del(made.cashier.id, made.username).expect(409);
+        expect(res.body.code).toBe('CASHIER_HAS_HISTORY');
+        expect((await pool.query(`SELECT 1 FROM users WHERE id = $1`, [made.cashier.id])).rowCount).toBe(1);
+        expect((await pool.query(`SELECT current_balance FROM operational_accounts WHERE cashier_user_id = $1`, [made.cashier.id])).rows[0].current_balance).toBe('100000');
+      });
+
+      it('kasir yang sudah punya jadwal libur tidak bisa dihapus', async () => {
+        const made = await newCashier();
+        await pool.query(
+          `INSERT INTO day_offs (business_id, outlet_id, cashier_user_id, off_date, kind, created_by_user_id)
+           SELECT u.business_id, u.outlet_id, u.id, current_date + 30, 'LIBUR', (SELECT id FROM users WHERE role = 'OWNER' AND business_id = u.business_id LIMIT 1) FROM users u WHERE u.id = $1`,
+          [made.cashier.id],
+        );
+        expect((await del(made.cashier.id, made.username).expect(409)).body.code).toBe('CASHIER_HAS_HISTORY');
+      });
+
+      it('hanya Owner yang boleh; id tidak dikenal atau bukan UUID 404', async () => {
+        const other = await newCashier();
+        await del(other.cashier.id, other.username, cashierToken).expect(403);
+        await del('00000000-0000-4000-8000-000000000000', 'x').expect(404);
+        await del('bukan-uuid', 'x').expect(404);
+      });
+    });
+
     it('dua kasir bernama sama tetap bisa dibuat (nama laci dibedakan)', async () => {
       const full = `Siti ${rand()}`;
       await post('/settings/cashiers', { fullName: full, username: `s1_${rand()}` }).expect(201);

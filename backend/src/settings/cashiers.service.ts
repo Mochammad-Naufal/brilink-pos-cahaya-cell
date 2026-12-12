@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { appError, assertUuid, isUniqueViolation } from '../common/app-error.js';
 import { writeAudit } from '../common/audit.js';
-import { createFundAccount, defaultOutletId } from '../common/ledger.js';
+import { createFundAccount, defaultOutletId, ensureEquityCoa, localPeriod, LOCAL_DATE_SQL, nextNumber } from '../common/ledger.js';
 import { PasswordService } from '../auth/password.service.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
 import type { Actor } from './services.service.js';
@@ -153,6 +153,81 @@ export class CashiersService {
       const [cashier] = await this.load(tx, actor.businessId, id);
       await writeAudit(tx, { ...actor, actorUserId: actor.userId, action: 'settings.cashier.reset_password', entityType: 'user', entityId: id });
       return { cashier, temporaryPassword };
+    });
+  }
+
+  /**
+   * Menghapus permanen akun kasir yang belum pernah dipakai (salah buat). Akun yang sudah punya riwayat apa pun
+   * (shift, transaksi, jadwal, absensi, libur, pernah login, mutasi laci selain saldo awal) ditolak: gunakan Nonaktifkan.
+   * Saldo awal laci dibalik lewat jurnal pembalik (buku besar tidak pernah dihapus atau diubah).
+   */
+  async remove(actor: Actor, id: string, confirmUsername: string) {
+    assertUuid(id, 'Kasir');
+    return this.db.transaction(async (tx) => {
+      const { rows } = await tx.query<{ id: string; username: string; full_name: string }>(
+        `SELECT id, username, full_name FROM users WHERE id = $1 AND business_id = $2 AND role = 'CASHIER' FOR UPDATE`, [id, actor.businessId],
+      );
+      const user = rows[0];
+      if (!user) throw appError(404, 'NOT_FOUND', 'Kasir tidak ditemukan');
+      if (confirmUsername.trim().toLowerCase() !== user.username.toLowerCase()) {
+        throw appError(400, 'CONFIRM_MISMATCH', 'Username yang diketik tidak sama. Akun tidak dihapus.');
+      }
+      const used = await tx.query<{ n: number }>(
+        `SELECT (SELECT count(*) FROM shifts WHERE cashier_user_id = $1)
+              + (SELECT count(*) FROM transactions WHERE cashier_user_id = $1)
+              + (SELECT count(*) FROM shift_assignments WHERE cashier_user_id = $1)
+              + (SELECT count(*) FROM attendances WHERE cashier_user_id = $1)
+              + (SELECT count(*) FROM day_offs WHERE cashier_user_id = $1)
+              + (SELECT count(*) FROM user_sessions WHERE user_id = $1)
+              + (SELECT count(*) FROM audit_logs WHERE actor_user_id = $1) AS n`,
+        [id],
+      );
+      const refuse = () => appError(409, 'CASHIER_HAS_HISTORY', 'Kasir ini sudah punya riwayat (pernah login, shift, transaksi, jadwal, atau mutasi laci), jadi tidak bisa dihapus agar laporan tetap utuh. Gunakan Nonaktifkan.');
+      if (Number(used.rows[0].n) > 0) throw refuse();
+
+      const drawer = (await tx.query<{ id: string; coa_account_id: string; outlet_id: string; name: string; current_balance: string }>(
+        `SELECT id, coa_account_id, outlet_id, name, current_balance::text FROM operational_accounts WHERE cashier_user_id = $1 FOR UPDATE`, [id],
+      )).rows[0];
+      let openingCash = 0;
+      if (drawer) {
+        const ledger = await tx.query<{ journal_entry_id: string; source_type: string; total_amount: string; reversed: boolean }>(
+          `SELECT DISTINCT l.journal_entry_id, j.source_type::text, j.total_amount::text,
+                  EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_journal_id = j.id) AS reversed
+             FROM ledger_entries l JOIN journal_entries j ON j.id = l.journal_entry_id WHERE l.operational_account_id = $1`, [drawer.id],
+        );
+        if (ledger.rows.some((r) => r.source_type !== 'OPENING_BALANCE')) throw refuse();
+        const opening = ledger.rows[0];
+        if (opening && !opening.reversed) {
+          openingCash = Number(opening.total_amount);
+          const equity = await ensureEquityCoa(tx, actor.businessId);
+          const number = await nextNumber(tx, actor.businessId, 'JRN', localPeriod());
+          const j = await tx.query<{ id: string }>(
+            `INSERT INTO journal_entries
+               (business_id, outlet_id, journal_number, entry_date, kind, source_type, source_id, reverses_journal_id, description, total_amount, created_by_user_id)
+             VALUES ($1, $2, $3, ${LOCAL_DATE_SQL}, 'REVERSAL', 'MANUAL_ADJUSTMENT', $4, $5, $6, $7, $8) RETURNING id`,
+            [actor.businessId, drawer.outlet_id, number, drawer.id, opening.journal_entry_id, `Pembatalan saldo awal ${drawer.name} (akun kasir dihapus)`, String(openingCash), actor.userId],
+          );
+          await tx.query(
+            `INSERT INTO ledger_entries (business_id, journal_entry_id, coa_account_id, operational_account_id, side, amount, running_balance_after, description, occurred_at)
+             VALUES ($1, $2, $3, $4, 'CREDIT', $5, 0, $6, now()), ($1, $2, $7, NULL, 'DEBIT', $5, NULL, $6, now())`,
+            [actor.businessId, j.rows[0].id, drawer.coa_account_id, drawer.id, String(openingCash), `Pembatalan saldo awal ${drawer.name}`, equity],
+          );
+          await tx.query(`UPDATE operational_accounts SET current_balance = 0, version = version + 1, updated_at = now() WHERE id = $1`, [drawer.id]);
+        }
+        if (ledger.rows.length === 0) {
+          await tx.query(`DELETE FROM operational_accounts WHERE id = $1`, [drawer.id]);
+          await tx.query(`DELETE FROM chart_of_accounts WHERE id = $1`, [drawer.coa_account_id]);
+        } else {
+          await tx.query(`UPDATE operational_accounts SET cashier_user_id = NULL, is_active = false, updated_at = now() WHERE id = $1`, [drawer.id]);
+        }
+      }
+      await tx.query(`DELETE FROM user_photos WHERE user_id = $1`, [id]);
+      await tx.query(`DELETE FROM users WHERE id = $1`, [id]);
+      await writeAudit(tx, {
+        ...actor, actorUserId: actor.userId, action: 'settings.cashier.delete', entityType: 'user', entityId: id,
+        oldValues: { username: user.username, fullName: user.full_name, openingCash },
+      });
+      return { id };
     });
   }
 }

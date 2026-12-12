@@ -38,5 +38,7 @@ export const settingsApi = {
     apiJson<CashierWithPassword>('/settings/cashiers', { method: 'POST', body: b }),
   updateCashier: (id: string, b: Partial<{ fullName: string; phone: string | null; accountStatus: 'ACTIVE' | 'INACTIVE' }>) =>
     apiJson<CashierItem>(`/settings/cashiers/${id}`, { method: 'PATCH', body: b }),
+  deleteCashier: (id: string, confirmUsername: string) =>
+    apiJson<{ id: string }>(`/settings/cashiers/${id}`, { method: 'DELETE', body: { confirmUsername } }),
   resetPassword: (id: string) => apiJson<CashierWithPassword>(`/settings/cashiers/${id}/reset-password`, { method: 'POST' }),
 };

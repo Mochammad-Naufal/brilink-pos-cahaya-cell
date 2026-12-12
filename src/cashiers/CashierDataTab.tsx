@@ -65,8 +65,12 @@ export function CashierDataTab({ onChanged }: { onChanged?: () => void }) {
   const { data, error } = useLoad(() => scheduleApi.cashiersOverview(), stamp);
   const [created, setCreated] = useState<null | { result: CashierWithPassword; photoFailed: boolean }>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const list = data?.cashiers ?? [];
-  const selected = selectedId ? list.find((c) => c.id === selectedId) ?? null : null;
+  const [showInactive, setShowInactive] = useState(false);
+  const all = data?.cashiers ?? [];
+  const inactiveCount = all.filter((c) => c.accountStatus === 'INACTIVE').length;
+  const list = showInactive ? all : all.filter((c) => c.accountStatus !== 'INACTIVE');
+  const listAll = all;
+  const selected = selectedId ? listAll.find((c) => c.id === selectedId) ?? null : null;
   const refresh = () => { setStamp((n) => n + 1); onChanged?.(); };
   const closeCreated = () => { setCreated(null); refresh(); };
 
@@ -94,10 +98,19 @@ export function CashierDataTab({ onChanged }: { onChanged?: () => void }) {
 
       {!selectedId && (
         <div className="fx-fade space-y-4">
-          {data && list.length === 0 && <Card><p className="py-6 text-center text-sm text-slate-500">Belum ada kasir. Klik "Tambah Kasir" untuk membuat akun pertama.</p></Card>}
+          {data && all.length === 0 && <Card><p className="py-6 text-center text-sm text-slate-500">Belum ada kasir. Klik "Tambah Kasir" untuk membuat akun pertama.</p></Card>}
+          {data && all.length > 0 && list.length === 0 && <Card><p className="py-6 text-center text-sm text-slate-500">Semua kasir sedang nonaktif. Centang "Tampilkan nonaktif" untuk melihatnya.</p></Card>}
           {!data && !error && <p className="text-sm text-slate-500">Memuat…</p>}
           <div className="flex items-center justify-between gap-3 px-1">
-            <p className="min-w-0 text-xs font-semibold text-slate-500">{data ? <>{list.length} kasir · {list.filter((c) => c.accountStatus === 'ACTIVE').length} aktif.{list.length > 0 && ' Klik kasir untuk melihat detail.'}</> : ''}</p>
+            <div className="min-w-0 space-y-1.5">
+              <p className="text-xs font-semibold text-slate-500">{data ? <>{all.length} kasir · {all.filter((c) => c.accountStatus === 'ACTIVE').length} aktif.{list.length > 0 && ' Klik kasir untuk melihat detail.'}</> : ''}</p>
+              {inactiveCount > 0 && (
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-600">
+                  <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} className="h-4 w-4 rounded border-slate-300 accent-[#001E36]" />
+                  Tampilkan nonaktif ({inactiveCount})
+                </label>
+              )}
+            </div>
             <button type="button" className={`${btnAccent} shrink-0`} onClick={() => onAddingChange(true)}>+ Tambah Kasir</button>
           </div>
           {list.length > 0 && (

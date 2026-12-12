@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { Roles } from '../auth/auth.decorators.js';
 import type { AuthedRequest } from '../auth/auth.guard.js';
@@ -20,6 +20,8 @@ import {
   updateAccountSchema,
   updateCashierSchema,
   updateServiceSchema,
+  deleteCashierSchema,
+  type DeleteCashierDto,
 } from './settings.schemas.js';
 
 const actorOf = (req: Request): Actor => {
@@ -81,6 +83,10 @@ export class SettingsController {
   @Patch('cashiers/:id')
   updateCashier(@Param('id') id: string, @Body({ schema: updateCashierSchema }) body: UpdateCashierDto, @Req() req: Request) {
     return this.cashiers.update(actorOf(req), id, body);
+  }
+  @Delete('cashiers/:id')
+  deleteCashier(@Param('id') id: string, @Body({ schema: deleteCashierSchema }) body: DeleteCashierDto, @Req() req: Request) {
+    return this.cashiers.remove(actorOf(req), id, body.confirmUsername);
   }
   @Post('cashiers/:id/reset-password')
   @HttpCode(200)

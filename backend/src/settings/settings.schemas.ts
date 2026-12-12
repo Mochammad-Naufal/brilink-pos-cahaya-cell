@@ -65,3 +65,7 @@ export const updateCashierSchema = z.strictObject({
   accountStatus: z.enum(['ACTIVE', 'INACTIVE']).optional(),
 });
 export type UpdateCashierDto = z.infer<typeof updateCashierSchema>;
+
+/** Langkah kedua verifikasi hapus akun: username harus diketik ulang dan dicocokkan di server. */
+export const deleteCashierSchema = z.strictObject({ confirmUsername: z.string().trim().min(1, 'Ketik username kasir untuk konfirmasi') });
+export type DeleteCashierDto = z.infer<typeof deleteCashierSchema>;

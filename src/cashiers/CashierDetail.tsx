@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar } from './Avatar.tsx';
+import { DeleteCashierDialog } from './DeleteCashierDialog.tsx';
 import { PhotoCropper } from './PhotoCropper.tsx';
 import { accountLabel, accountTone, dateLong, dayShort, TodayBadge } from './shared.tsx';
 import { btnAccent, btnGhost, btnPrimary, Spinner } from '../schedule/fx.tsx';
@@ -66,7 +67,7 @@ function TempPassword({ result, onClose }: { result: CashierWithPassword; onClos
   );
 }
 
-function ManageAccount({ c, onChanged }: { c: CashierOverview; onChanged: () => void }) {
+function ManageAccount({ c, onChanged, onDeleted }: { c: CashierOverview; onChanged: () => void; onDeleted: () => void }) {
   const [name, setName] = useState(c.fullName);
   const [phone, setPhone] = useState(c.phone ?? '');
   const [image, setImage] = useState<string | null>(null);
@@ -74,6 +75,7 @@ function ManageAccount({ c, onChanged }: { c: CashierOverview; onChanged: () => 
   const [confirm, setConfirm] = useState<null | 'status' | 'reset' | 'photo'>(null);
   const [notice, setNotice] = useState<CashierWithPassword | null>(null);
   const [saved, setSaved] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inactive = c.accountStatus === 'INACTIVE';
@@ -144,7 +146,13 @@ function ManageAccount({ c, onChanged }: { c: CashierOverview; onChanged: () => 
         </div>
         {notice && <TempPassword result={notice} onClose={() => setNotice(null)} />}
       </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rose-100 pt-4">
+        <div><p className="text-sm font-bold text-rose-700">Hapus akun</p><p className="text-[11px] text-slate-400">Permanen. Hanya untuk akun yang belum pernah dipakai (salah buat).</p></div>
+        <button className="rounded-xl border border-rose-300 px-3 py-1.5 text-xs font-semibold text-rose-700 transition duration-150 hover:bg-rose-50 active:scale-[0.97] disabled:opacity-60 motion-reduce:transition-none" disabled={busy} onClick={() => setDeleting(true)}>Hapus akun</button>
+      </div>
       <ErrorNote text={error} />
+      {deleting && <DeleteCashierDialog id={c.id} fullName={c.fullName} username={c.username} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); onDeleted(); }} />}
     </Section>
   );
 }
@@ -206,7 +214,7 @@ export function CashierDetail({ c, today, onBack, onChanged }: { c: CashierOverv
             <dt className="text-slate-400">Terakhir login</dt><dd className="text-slate-700">{info.data ? (item?.lastLoginAt ? new Date(item.lastLoginAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' }) : 'belum pernah') : '…'}</dd>
           </dl>
         </Card>
-        <div className="order-5 lg:order-none"><ManageAccount key={c.id} c={c} onChanged={changed} /></div>
+        <div className="order-5 lg:order-none"><ManageAccount key={c.id} c={c} onChanged={changed} onDeleted={() => { onChanged(); onBack(); }} /></div>
        </div>
        <div className="contents lg:flex lg:flex-col lg:gap-3">
         <div className="order-2 grid grid-cols-2 gap-2 lg:order-none lg:grid-cols-4">
