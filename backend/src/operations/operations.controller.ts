@@ -56,6 +56,10 @@ export class OperationsController {
   createTransaction(@Body({ schema: createTransactionSchema }) body: CreateTransactionDto, @Req() req: Request) {
     return this.transactions.create(actorOf(req), body);
   }
+  @Get('history')
+  history(@Query('date') date: string | undefined, @Req() req: Request) {
+    return this.transactions.history(actorOf(req), date || undefined);
+  }
   @Get('transactions')
   myTransactions(@Query('limit') limit: string | undefined, @Req() req: Request) {
     return this.transactions.mine(actorOf(req), limit ? Number(limit) || 50 : 50);

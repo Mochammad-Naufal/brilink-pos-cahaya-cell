@@ -33,6 +33,17 @@ export interface TransactionView {
   principalAccountName: string; customerName: string | null; refNumber: string | null;
   status: 'POSTED' | 'REVERSED'; occurredAt: string;
 }
+export interface HistoryItem extends TransactionView {
+  fundFlow: FundFlow; cashAccountName: string; cashFromMain: boolean;
+  customerPhone: string | null; destinationAccount: string | null; notes: string | null;
+  reversedAt: string | null; reversalReason: string | null;
+}
+export interface HistoryResult {
+  /** Tanggal yang diminta (YYYY-MM-DD) atau null bila memuat 200 transaksi terakhir. */
+  date: string | null; truncated: boolean;
+  summary: { transactionCount: number; reversedCount: number; totalFee: number; specialFeeCount: number; drawerNet: number };
+  transactions: HistoryItem[];
+}
 export interface CreateTransactionBody {
   idempotencyKey: string; serviceId: string; principalAccountId: string; principalAmount: number;
   cashSource: 'OWN_DRAWER' | 'MAIN_CASH'; feeMode: 'STANDARD' | 'SPECIAL';
@@ -52,6 +63,7 @@ export const cashierApi = {
   options: () => apiJson<CashierOptions>('/cashier/options'),
   create: (b: CreateTransactionBody) =>
     apiJson<{ transaction: TransactionView; duplicate: boolean; warnings: string[] }>('/cashier/transactions', { method: 'POST', body: b }),
+  history: (date: string | null) => apiJson<HistoryResult>(`/cashier/history${date ? `?date=${date}` : ''}`),
   mine: () => apiJson<TransactionView[]>('/cashier/transactions'),
   closingPreview: () => apiJson<{ shiftId: string; accounts: ClosingLine[] }>('/cashier/shift/closing-preview'),
   close: (closings: { accountId: string; actualBalance: number; note?: string }[]) =>

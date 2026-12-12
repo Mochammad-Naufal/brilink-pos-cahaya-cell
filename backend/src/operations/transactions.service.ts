@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { appError, isUniqueViolation } from '../common/app-error.js';
-import { localPeriod, nextNumber, postJournal, systemCoaId, type JournalLine } from '../common/ledger.js';
+import { OUTLET_TIME_ZONE, localPeriod, nextNumber, postJournal, systemCoaId, type JournalLine } from '../common/ledger.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
 import type { Actor } from '../settings/services.service.js';
 import type { CreateTransactionDto } from './operations.schemas.js';
@@ -237,5 +237,72 @@ export class TransactionsService {
       [actor.userId, Math.min(Math.max(limit, 1), 200)],
     );
     return rows.map(toView);
+  }
+
+  /**
+   * Riwayat transaksi kasir untuk satu tanggal (zona Asia/Jakarta), atau 200 terakhir bila tanggal kosong.
+   * Ringkasan tidak menghitung transaksi yang sudah dibatalkan. Arus tunai laci diambil dari buku besar laci kasir
+   * (jurnal transaksi yang masih berlaku), sehingga tetap benar bila aturan fee berubah.
+   */
+  async history(actor: Actor, date?: string) {
+    let from: string | null = null;
+    if (date !== undefined) {
+      const ok = /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().startsWith(date);
+      if (!ok) throw appError(400, 'INVALID_DATE', 'Tanggal tidak valid. Gunakan format TTTT-BB-HH.');
+      from = date;
+    }
+    const LIMIT = 200;
+    const { rows } = await this.db.query<TxRow & { fund_flow: 'CASH_IN_ACCOUNT_OUT' | 'ACCOUNT_IN_CASH_OUT'; cash_account_name: string; cash_category: string; customer_phone: string | null; destination_account: string | null; notes: string | null; reversed_at: Date | null; reversal_reason: string | null; journal_entry_id: string }>(
+      `SELECT t.id, t.transaction_code, s.name AS service_name, t.principal_amount, t.actual_fee, t.standard_fee, t.is_special_fee,
+              t.special_fee_note, t.fee_payment_method, a.name AS principal_account_name, t.customer_name, t.ref_number, t.status, t.occurred_at,
+              s.fund_flow, c.name AS cash_account_name, c.category AS cash_category, t.customer_phone, t.destination_account, t.notes,
+              t.reversed_at, t.reversal_reason, t.journal_entry_id
+         FROM transactions t
+         JOIN service_types s ON s.id = t.service_type_id
+         JOIN operational_accounts a ON a.id = t.principal_account_id
+         JOIN operational_accounts c ON c.id = t.cash_account_id
+        WHERE t.cashier_user_id = $1
+          AND ($2::date IS NULL OR (t.occurred_at >= ($2::date)::timestamp AT TIME ZONE $3 AND t.occurred_at < (($2::date) + 1)::timestamp AT TIME ZONE $3))
+        ORDER BY t.occurred_at DESC, t.id
+        LIMIT ${LIMIT + 1}`,
+      [actor.userId, from, OUTLET_TIME_ZONE],
+    );
+    const truncated = rows.length > LIMIT;
+    const list = rows.slice(0, LIMIT);
+    const live = list.filter((t) => t.status === 'POSTED');
+
+    let drawerNet = 0;
+    if (live.length > 0) {
+      const net = await this.db.query<{ net: string }>(
+        `SELECT COALESCE(SUM(CASE WHEN le.side = 'DEBIT' THEN le.amount ELSE -le.amount END), 0) AS net
+           FROM ledger_entries le JOIN operational_accounts oa ON oa.id = le.operational_account_id
+          WHERE le.journal_entry_id = ANY($1::uuid[]) AND oa.cashier_user_id = $2 AND oa.category = 'CASH_DRAWER'`,
+        [live.map((t) => t.journal_entry_id), actor.userId],
+      );
+      drawerNet = Number(net.rows[0].net);
+    }
+
+    return {
+      date: from,
+      truncated,
+      summary: {
+        transactionCount: live.length,
+        reversedCount: list.length - live.length,
+        totalFee: live.reduce((n, t) => n + Number(t.actual_fee), 0),
+        specialFeeCount: live.filter((t) => t.is_special_fee).length,
+        drawerNet,
+      },
+      transactions: list.map((t) => ({
+        ...toView(t),
+        fundFlow: t.fund_flow,
+        cashAccountName: t.cash_account_name,
+        cashFromMain: t.cash_category === 'MAIN_CASH',
+        customerPhone: t.customer_phone,
+        destinationAccount: t.destination_account,
+        notes: t.notes,
+        reversedAt: t.reversed_at,
+        reversalReason: t.reversal_reason,
+      })),
+    };
   }
 }

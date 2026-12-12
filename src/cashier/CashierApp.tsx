@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../auth/api.ts';
-import { Badge, Card, ErrorNote, btnPrimary, errorText, rupiah, useLoad } from '../settings/ui.tsx';
+import { Card, ErrorNote, btnPrimary, errorText, rupiah, useLoad } from '../settings/ui.tsx';
+import { HistoryView } from './HistoryView.tsx';
 import { CloseShift } from './CloseShift.tsx';
 import { TransactionForm } from './TransactionForm.tsx';
 import { hm, STATUS_CLS, STATUS_LABEL } from '../schedule/scheduleApi.ts';
@@ -17,28 +18,6 @@ import { useMedia } from './useMedia.ts';
 const WARNINGS: Record<string, string> = {
   CASH_BALANCE_NEGATIVE: 'Saldo kas yang dipakai menjadi minus. Transaksi tetap tercatat; periksa uang fisiknya.',
 };
-const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
-
-function History({ refreshKey }: { refreshKey: number }) {
-  const { data, error } = useLoad(() => cashierApi.mine(), refreshKey);
-  if (error) return <ErrorNote text={error} />;
-  if (!data) return <p className="text-sm text-slate-500">Memuat…</p>;
-  if (data.length === 0) return <Card><p className="text-sm text-slate-500">Belum ada transaksi.</p></Card>;
-  return (
-    <Card className="!p-0 divide-y divide-slate-100">
-      {data.map((t) => (
-        <div key={t.id} className="flex items-start justify-between gap-3 px-4 py-3 text-sm">
-          <div>
-            <p className="font-semibold text-[#001E36]">{t.serviceName} · {rupiah(t.principalAmount)}</p>
-            <p className="text-xs text-slate-500">{t.principalAccountName}{t.customerName ? ` · ${t.customerName}` : ''}</p>
-            <p className="text-[11px] text-slate-400">{t.code} · {fmtTime(t.occurredAt)}</p>
-          </div>
-          <div className="text-right text-xs text-slate-500">fee<br /><b className="text-sm text-slate-700">{rupiah(t.actualFee)}</b>{t.isSpecialFee && <div><Badge tone="amber">khusus</Badge></div>}</div>
-        </div>
-      ))}
-    </Card>
-  );
-}
 
 const jakartaDay = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
 
@@ -194,7 +173,7 @@ export function CashierApp() {
           </>
         )}
 
-        {s && tab === 'riwayat' && <div className="mx-auto max-w-3xl"><History refreshKey={stamp} /></div>}
+        {s && tab === 'riwayat' && <div className="mx-auto max-w-5xl"><HistoryView refreshKey={stamp} /></div>}
         {s && tab === 'jadwal' && <div className="mx-auto max-w-3xl"><ScheduleView /></div>}
         {s && tab === 'tutup' && (
           <div className="mx-auto max-w-3xl">

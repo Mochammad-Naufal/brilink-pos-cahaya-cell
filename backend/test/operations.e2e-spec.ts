@@ -58,6 +58,7 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
       close: (closings: object[]) => request(http()).post('/api/v1/cashier/shift/close').set(as(token)).send({ closings }),
       trx: (body: object) => request(http()).post('/api/v1/cashier/transactions').set(as(token)).send({ idempotencyKey: randomUUID(), ...body }),
       mine: () => request(http()).get('/api/v1/cashier/transactions').set(as(token)),
+      history: (q = '') => request(http()).get(`/api/v1/cashier/history${q}`).set(as(token)),
     };
     return c;
   }
@@ -287,6 +288,37 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
       expect((await a.mine().expect(200)).body).toHaveLength(2);
       expect((await b.mine().expect(200)).body).toHaveLength(1);
       expect((await a.shift().expect(200)).body.summary).toMatchObject({ transactionCount: 2, totalPrincipal: 200_000, totalFee: 10_000 });
+    });
+  });
+
+  describe('riwayat per tanggal', () => {
+    it('ringkasan: jumlah, fee, fee khusus, dan arus tunai laci; hanya milik kasir sendiri; tanggal divalidasi', async () => {
+      const a = await newCashier(0);
+      const b = await newCashier(0);
+      const bank = await newBank(10_000_000);
+      await a.open().expect(201);
+      await b.open().expect(201);
+      await a.trx(transfer(bank, { principalAmount: 100_000, customerName: 'Pak Budi' })).expect(201); // laci +105.000
+      await a.trx(transfer(bank, { principalAmount: 200_000, feeMode: 'SPECIAL', specialFee: 2_000, specialFeeNote: 'langganan' })).expect(201); // laci +202.000, fee khusus
+      await b.trx(transfer(bank)).expect(201);
+
+      const all = (await a.history().expect(200)).body;
+      expect(all.date).toBeNull();
+      expect(all.transactions).toHaveLength(2);
+      expect(all.summary).toMatchObject({ transactionCount: 2, reversedCount: 0, specialFeeCount: 1, drawerNet: 307_000 });
+      expect(all.summary.totalFee).toBe(7_000);
+      expect(all.transactions[0]).toMatchObject({ fundFlow: 'CASH_IN_ACCOUNT_OUT', cashFromMain: false });
+
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+      expect((await a.history(`?date=${today}`).expect(200)).body.summary.transactionCount).toBe(2);
+      const past = (await a.history('?date=2020-01-01').expect(200)).body;
+      expect(past.transactions).toHaveLength(0);
+      expect(past.summary).toMatchObject({ transactionCount: 0, totalFee: 0, drawerNet: 0 });
+
+      expect((await a.history('?date=2026-13-45').expect(400)).body.code).toBe('INVALID_DATE');
+      expect((await a.history('?date=besok').expect(400)).body.code).toBe('INVALID_DATE');
+      await request(http()).get('/api/v1/cashier/history').set(as(owner)).expect(403);
+      await request(http()).get('/api/v1/cashier/history').expect(401);
     });
   });
 
