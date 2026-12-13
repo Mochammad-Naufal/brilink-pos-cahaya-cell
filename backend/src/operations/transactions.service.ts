@@ -141,9 +141,10 @@ export class TransactionsService {
       if (selfTransfer ? dto.principalAccountId : !dto.principalAccountId) {
         throw appError(400, selfTransfer ? 'ACCOUNT_NOT_ALLOWED' : 'ACCOUNT_REQUIRED', selfTransfer ? 'Pelanggan transfer sendiri tidak memakai rekening agen.' : 'Pilih rekening.');
       }
-      // Data pelanggan wajib untuk transaksi baru (kolom lama tetap boleh kosong untuk data lama).
+      // Nama pelanggan wajib untuk transaksi baru (kolom lama tetap boleh kosong untuk data lama).
       if (!dto.customerName || dto.customerName.length < 2) throw appError(400, 'CUSTOMER_NAME_REQUIRED', 'Isi nama pelanggan.');
-      if (!dto.customerPhone || dto.customerPhone.replace(/\D/g, '').length < 8) throw appError(400, 'CUSTOMER_PHONE_REQUIRED', 'Isi nomor HP pelanggan yang valid.');
+      // Nomor HP boleh kosong; bila diisi harus nomor yang valid.
+      if (dto.customerPhone && dto.customerPhone.replace(/\D/g, '').length < 8) throw appError(400, 'CUSTOMER_PHONE_INVALID', 'Nomor HP pelanggan belum valid. Kosongkan bila tidak ada.');
       if (svc.fund_flow === 'CASH_IN_ACCOUNT_OUT') {
         if (!dto.destinationAccount) throw appError(400, 'DESTINATION_REQUIRED', 'Isi rekening atau nomor tujuan.');
         if (/transfer/i.test(`${svc.code} ${svc.name}`) && !dto.destinationName) throw appError(400, 'DESTINATION_NAME_REQUIRED', 'Isi nama penerima.');

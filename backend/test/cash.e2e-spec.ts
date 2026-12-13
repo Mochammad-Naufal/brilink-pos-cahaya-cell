@@ -23,6 +23,7 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
   let owner: string;
   let mainCashId: string;
   let safeId: string;
+  let bankId: string;
   const http = () => app.getHttpServer();
   const as = (t: string) => ({ Authorization: `Bearer ${t}` });
   const get = (path: string, token = owner) => request(http()).get(`/api/v1${path}`).set(as(token));
@@ -67,6 +68,7 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       [businessId, username, await bcrypt.hash(PASSWORD, 4)],
     );
     owner = await loginAs(username);
+    bankId = (await post('/settings/accounts', { category: 'BANK_ACCOUNT', name: `BRI Uji ${rand()}`, openingBalance: 5_000_000 }).expect(201)).body.id;
     // Modal Kas Induk lewat pemasukan Owner agar ada uang untuk dipindahkan.
     const cats = (await get('/finance/categories').expect(200)).body as { id: string; kind: string }[];
     await post('/finance/entries', { kind: 'INCOME', categoryId: cats.find((c) => c.kind === 'INCOME')!.id, accountId: mainCashId, amount: 3_000_000 }).expect(201);
@@ -101,6 +103,7 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       expect((await post('/cash/safe', { openingBalance: 1 })).body.code).toBe('SAFE_EXISTS');
       const ov = (await get('/cash/overview').expect(200)).body;
       expect(ov.safe).toMatchObject({ id: safeId, name: 'Brankas', balance: 2_000_000 });
+      expect(ov.bankAccounts.count).toBeGreaterThanOrEqual(1);
       expect(ov.totalCash).toBe(ov.safe.balance + ov.mainCash.balance + ov.drawers.reduce((n: number, d: { balance: number }) => n + d.balance, 0));
       const r = await request(http()).patch(`/api/v1/settings/accounts/${safeId}`).set(as(owner)).send({ name: 'Brankas Baru' });
       expect(r.status).toBe(400);
@@ -180,26 +183,36 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
   });
 
   describe('pencocokan oleh kasir berizin', () => {
-    it('hitung buta: daftar tanpa saldo buku, hanya Brankas, Kas Induk, dan laci sendiri; kirim sekali pakai', async () => {
+    it('hitung buta: tanpa saldo buku dan tanpa Brankas; hanya Kas Induk, laci sendiri, dan rekening; kirim sekali pakai', async () => {
       const c = await newCashier();
       const other = await newCashier(); // laci kasir lain tidak ikut dihitung
       await grant(c.id).expect(201);
       const prev = (await c.preview().expect(200)).body;
-      expect(prev.lines.map((l: { category: string }) => l.category)).toEqual(['SAFE', 'MAIN_CASH', 'CASH_DRAWER']);
-      expect(prev.lines[2].accountId).toBe(c.drawerId);
-      expect(prev.bookOnlyCount).toBeGreaterThanOrEqual(1);
-      expect(JSON.stringify(prev)).not.toMatch(/balance|expected/i);
+      const cats = prev.lines.map((l: { category: string }) => l.category) as string[];
+      expect(cats.slice(0, 2)).toEqual(['MAIN_CASH', 'CASH_DRAWER']);
+      expect(cats.slice(2).every((x) => x === 'BANK_ACCOUNT' || x === 'DIGITAL_ACCOUNT')).toBe(true);
+      expect(prev.lines[1].accountId).toBe(c.drawerId);
+      // semua rekening bank/digital aktif ikut dihitung
+      const accIds = (await pool.query(`SELECT id FROM operational_accounts WHERE category IN ('BANK_ACCOUNT','DIGITAL_ACCOUNT') AND is_active`)).rows.map((r) => r.id as string);
+      expect(prev.lines.slice(2).map((l: { accountId: string }) => l.accountId).sort()).toEqual(accIds.sort());
+      expect(accIds).toContain(bankId);
+      // Brankas tidak ada di daftar, juga tidak ikut jumlah "tidak dihitung" (karyawan tidak boleh tahu Brankas ada isinya).
+      const otherDrawers = Number((await pool.query(`SELECT count(*) n FROM operational_accounts WHERE category = 'CASH_DRAWER' AND is_active AND id <> $1`, [c.drawerId])).rows[0].n);
+      expect(prev.bookOnlyCount).toBe(otherDrawers);
+      expect(JSON.stringify(prev)).not.toContain(safeId);
+      expect(JSON.stringify(prev)).not.toMatch(/balance|expected|brankas|SAFE/i);
       expect(prev.lines.some((l: { accountId: string }) => l.accountId === other.drawerId)).toBe(false);
 
       const safe0 = await bal(safeId);
       const main0 = await bal(mainCashId);
+      expect(main0).toBeGreaterThan(0);
       const drawer0 = await bal(c.drawerId);
+      const bank0 = await bal(bankId);
       const key = randomUUID();
-      const counts = [
-        { accountId: safeId, actualBalance: safe0 - 50_000 },
-        { accountId: mainCashId, actualBalance: main0 },
-        { accountId: c.drawerId, actualBalance: drawer0 + 10_000 },
-      ];
+      const counts = await Promise.all((prev.lines as { accountId: string }[]).map(async ({ accountId }) => ({
+        accountId,
+        actualBalance: accountId === bankId ? bank0 - 50_000 : accountId === c.drawerId ? drawer0 + 10_000 : await bal(accountId),
+      })));
       const sent = await post('/cashier/reconciliation', { idempotencyKey: key, counts, note: 'Dihitung ulang dua kali' }, c.token).expect(201);
       expect(sent.body).toEqual({ id: expect.any(String), submitted: true }); // tanpa angka selisih
       expect((await c.status().expect(200)).body.permit).toBeNull(); // izin habis
@@ -208,7 +221,7 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       // kunci baru tanpa izin ditolak
       expect((await c.submit(counts)).body.code).toBe('NO_PERMIT');
       // kas tidak berubah sebelum Owner menyetujui
-      expect(await bal(safeId)).toBe(safe0);
+      expect(await bal(bankId)).toBe(bank0);
       expect(await bal(c.drawerId)).toBe(drawer0);
 
       const list = (await get('/cash/reconciliations').expect(200)).body;
@@ -216,7 +229,8 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       expect(row).toMatchObject({ status: 'PENDING_REVIEW', source: 'CASHIER_PERMIT', hasVariance: true, totalVariance: -40_000, note: 'Dihitung ulang dua kali' });
       const detail = (await get(`/cash/reconciliations/${sent.body.id}`).expect(200)).body;
       const lineOf = (id: string) => detail.lines.find((l: { accountId: string }) => l.accountId === id);
-      expect(lineOf(safeId)).toMatchObject({ counted: true, expectedBalance: safe0, actualBalance: safe0 - 50_000, variance: -50_000 });
+      expect(lineOf(bankId)).toMatchObject({ counted: true, expectedBalance: bank0, actualBalance: bank0 - 50_000, variance: -50_000 });
+      expect(lineOf(safeId)).toMatchObject({ counted: false, expectedBalance: safe0, actualBalance: safe0, variance: 0 }); // Brankas otomatis dari catatan
       expect(lineOf(mainCashId).variance).toBe(0);
       expect(lineOf(c.drawerId).variance).toBe(10_000);
       expect(lineOf(other.drawerId)).toMatchObject({ counted: false, variance: 0 }); // memakai saldo buku
@@ -225,7 +239,8 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       // Owner menyetujui: selisih dibukukan, tepat satu kali.
       const approved = (await post(`/cash/reconciliations/${sent.body.id}/approve`, { note: 'Sesuai catatan setoran' }).expect(200)).body;
       expect(approved).toMatchObject({ status: 'APPROVED', reviewNote: 'Sesuai catatan setoran' });
-      expect(await bal(safeId)).toBe(safe0 - 50_000);
+      expect(await bal(bankId)).toBe(bank0 - 50_000);
+      expect(await bal(safeId)).toBe(safe0); // Brankas tidak tersentuh
       expect(await bal(c.drawerId)).toBe(drawer0 + 10_000);
       expect(await bal(mainCashId)).toBe(main0);
       expect((await post(`/cash/reconciliations/${sent.body.id}/approve`)).body.code).toBe('NOT_PENDING');
@@ -233,22 +248,22 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       const j = await pool.query(`SELECT count(*) n, sum(total_amount) t FROM journal_entries WHERE source_type = 'CASH_RECONCILIATION' AND source_id = $1`, [sent.body.id]);
       expect(Number(j.rows[0].n)).toBe(1);
       expect(Number(j.rows[0].t)).toBe(60_000);
-      // kembalikan Brankas ke 2.000.000 untuk tes berikutnya
-      await post('/cash/transfers', { idempotencyKey: randomUUID(), fromAccountId: mainCashId, toAccountId: safeId, amount: 50_000 }).expect(201);
       expect(await checkIntegrity(pool)).toEqual([]);
     });
 
     it('isian tidak lengkap, ganda, atau memuat kas lain ditolak dan izin tidak terpakai', async () => {
       const c = await newCashier();
       const g = await grant(c.id).expect(201);
-      const ok = [{ accountId: safeId, actualBalance: 1 }, { accountId: mainCashId, actualBalance: 1 }, { accountId: c.drawerId, actualBalance: 1 }];
+      const ok = ((await c.preview().expect(200)).body.lines as { accountId: string }[]).map(({ accountId }) => ({ accountId, actualBalance: 1 }));
+      expect(ok.length).toBeGreaterThanOrEqual(3);
       const bad = async (counts: object[]) => (await c.submit(counts)).body.code as string;
-      expect(await bad(ok.slice(0, 2))).toBe('COUNT_ACCOUNTS_MISMATCH');
+      expect(await bad(ok.slice(1))).toBe('COUNT_ACCOUNTS_MISMATCH');
       expect(await bad([...ok, ok[0]])).toBe('DUPLICATE_ACCOUNT');
       const other = await newCashier();
       expect(await bad([...ok, { accountId: other.drawerId, actualBalance: 1 }])).toBe('COUNT_ACCOUNTS_MISMATCH');
-      expect((await c.submit([{ ...ok[0], actualBalance: -1 }, ok[1], ok[2]])).status).toBe(400);
-      expect((await c.submit([{ ...ok[0], actualBalance: 1.5 }, ok[1], ok[2]])).status).toBe(400);
+      expect(await bad([...ok, { accountId: safeId, actualBalance: 1 }])).toBe('COUNT_ACCOUNTS_MISMATCH'); // Brankas tidak boleh dikirim kasir
+      expect((await c.submit([{ ...ok[0], actualBalance: -1 }, ...ok.slice(1)])).status).toBe(400);
+      expect((await c.submit([{ ...ok[0], actualBalance: 1.5 }, ...ok.slice(1)])).status).toBe(400);
       expect((await pool.query(`SELECT status FROM cash_reconciliation_permits WHERE id = $1`, [g.body.id])).rows[0].status).toBe('ACTIVE');
     });
   });
@@ -259,13 +274,21 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       await c.openShift().expect(201);
       const prev = (await get('/cash/reconciliation/preview').expect(200)).body;
       expect(prev.lines.some((l: { accountId: string }) => l.accountId === c.drawerId)).toBe(true);
-      expect(prev.lines.slice(0, 2).map((l: { category: string }) => l.category)).toEqual(['SAFE', 'MAIN_CASH']);
+      expect(prev.lines.some((l: { accountId: string }) => l.accountId === safeId)).toBe(false); // Brankas tidak dihitung, juga oleh Owner
+      expect(prev.lines.some((l: { accountId: string }) => l.accountId === bankId)).toBe(true);
+      expect(prev.lines[0].category).toBe('MAIN_CASH');
 
       const counts = ownerCounts(await Promise.all(prev.lines.map(async (l: { accountId: string }) => [l.accountId, await bal(l.accountId)] as [string, number])));
       const res = (await post('/cash/reconciliations', { idempotencyKey: randomUUID(), counts }).expect(201)).body;
       expect(res).toMatchObject({ status: 'NO_VARIANCE', source: 'OWNER', hasVariance: false, totalVariance: 0 });
       expect((await post(`/cash/reconciliations/${res.id}/approve`)).body.code).toBe('NOT_PENDING');
       expect((await pool.query(`SELECT count(*) n FROM journal_entries WHERE source_id = $1`, [res.id])).rows[0].n).toBe('0');
+      // Brankas ikut terhitung otomatis di tampilan Owner: ada di rincian, selisih nol, ikut total.
+      const detail = (await get(`/cash/reconciliations/${res.id}`).expect(200)).body;
+      const safeLine = detail.lines.find((l: { accountId: string }) => l.accountId === safeId);
+      expect(safeLine).toMatchObject({ counted: false, variance: 0 });
+      expect(safeLine.expectedBalance).toBe(safeLine.actualBalance);
+      expect(detail.totalExpected).toBe(detail.lines.reduce((n: number, l: { expectedBalance: number }) => n + l.expectedBalance, 0));
     });
 
     it('selisih bisa tidak dibukukan dengan alasan; angka hitungan dan kas tidak berubah', async () => {
@@ -288,11 +311,11 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       const prev = (await get('/cash/reconciliation/preview').expect(200)).body;
       const before = new Map<string, number>();
       for (const l of prev.lines as { accountId: string }[]) before.set(l.accountId, await bal(l.accountId));
-      const counts = [...before].map(([accountId, b]) => ({ accountId, actualBalance: accountId === safeId ? b - 3_000 : accountId === mainCashId ? b + 1_000 : b }));
+      const counts = [...before].map(([accountId, b]) => ({ accountId, actualBalance: accountId === bankId ? b - 3_000 : accountId === mainCashId ? b + 1_000 : b }));
       const res = (await post('/cash/reconciliations', { idempotencyKey: randomUUID(), counts }).expect(201)).body;
       expect(res.totalVariance).toBe(-2_000);
       await post(`/cash/reconciliations/${res.id}/approve`).expect(200);
-      expect(await bal(safeId)).toBe(before.get(safeId)! - 3_000);
+      expect(await bal(bankId)).toBe(before.get(bankId)! - 3_000);
       expect(await bal(mainCashId)).toBe(before.get(mainCashId)! + 1_000);
       expect(await checkIntegrity(pool)).toEqual([]);
     });

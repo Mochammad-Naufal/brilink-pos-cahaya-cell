@@ -51,7 +51,7 @@ export function ReconcileCard({ refreshKey }: { refreshKey: number }) {
           <div className="min-w-0">
             <p className="text-sm font-extrabold text-[#001E36]">Owner meminta pencocokan saldo</p>
             <p className="mt-0.5 text-xs text-slate-600">
-              Hitung uang tunai di brankas, Kas Induk, dan laci Anda. Berlaku sampai {dateTime(permit.expiresAt)}.
+              Hitung uang tunai di Kas Induk dan laci Anda, lalu isi saldo rekening seperti tampak di aplikasinya. Berlaku sampai {dateTime(permit.expiresAt)}.
               {permit.note ? ` Catatan Owner: ${permit.note}` : ''}
             </p>
           </div>

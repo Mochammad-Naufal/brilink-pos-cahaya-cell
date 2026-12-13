@@ -197,15 +197,26 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
       expect((await c.trx({ serviceId: tarikId, mode: 'SELF_TRANSFER', principalAmount: 1_000, feePaymentMethod: 'CASH' }).expect(400)).body.code).toBe('MODE_NOT_ALLOWED');
     });
 
-    it('data pelanggan wajib; transfer juga butuh rekening tujuan dan nama penerima; layanan setor tunai tidak memakai Kas Induk', async () => {
+    it('nama pelanggan wajib, HP opsional; transfer juga butuh rekening tujuan dan nama penerima; layanan setor tunai tidak memakai Kas Induk', async () => {
       const c = await newCashier(0);
       const bank = await newBank(1_000_000);
       await c.open().expect(201);
       expect((await c.trx(transfer(bank, { customerName: '' })).expect(400)).body.code).toBe('CUSTOMER_NAME_REQUIRED');
-      expect((await c.trx(transfer(bank, { customerPhone: '12' })).expect(400)).body.code).toBe('CUSTOMER_PHONE_REQUIRED');
+      expect((await c.trx(transfer(bank, { customerPhone: '12' })).expect(400)).body.code).toBe('CUSTOMER_PHONE_INVALID');
       expect((await c.trx(transfer(bank, { destinationAccount: '' })).expect(400)).body.code).toBe('DESTINATION_REQUIRED');
       expect((await c.trx(transfer(bank, { destinationName: '' })).expect(400)).body.code).toBe('DESTINATION_NAME_REQUIRED');
       expect((await c.trx(transfer(bank, { cashSource: 'MAIN_CASH' })).expect(400)).body.code).toBe('CASH_SOURCE_NOT_ALLOWED');
+    });
+
+    it('nomor HP pelanggan boleh kosong dan tersimpan sebagai kosong', async () => {
+      const c = await newCashier(0);
+      const bank = await newBank(1_000_000);
+      await c.open().expect(201);
+      const res = await c.trx(transfer(bank, { customerPhone: '' })).expect(201);
+      const row = await pool.query(`SELECT customer_phone FROM transactions WHERE id = $1`, [res.body.transaction.id]);
+      expect(row.rows[0].customer_phone).toBeNull();
+      const noField = { ...transfer(bank, {}), customerPhone: undefined };
+      await c.trx(noField).expect(201);
     });
 
     it('pengaturan: komisi 0-100% maks. 2 desimal; Owner mencatat pencairan; tidak boleh melebihi yang menunggu', async () => {

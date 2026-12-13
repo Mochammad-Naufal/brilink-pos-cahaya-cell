@@ -5,8 +5,7 @@ import { DatabaseService, type Queryable } from '../database/database.service.js
 import { fmtDateTimeShort } from '../owner/owner.dates.js';
 import type { Actor } from '../settings/services.service.js';
 import { EARLY_TOLERANCE_MINUTES } from './schedule.constants.js';
-import { imageInfo } from './image-info.js';
-import { PHOTO_MAX_BYTES } from './schedule.schemas.js';
+import { parsePhotoDataUrl } from '../common/photo.js';
 import type { AdHocDto, CreateAssignmentsDto, CreateDayOffsDto, CreateTemplateDto, ScheduleRange, UpdateTemplateDto } from './schedule.schemas.js';
 
 export type AssignmentStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'WAITING' | 'UPCOMING';
@@ -349,22 +348,17 @@ export class ScheduleService {
 
   /** Menyimpan foto (data URL base64). Jenis dan ukuran dibaca dari byte gambar, bukan dari yang diklaim klien. */
   async setCashierPhoto(actor: Actor, id: string, dataUrl: string) {
-    const [header, b64] = [dataUrl.slice(0, dataUrl.indexOf(',')), dataUrl.slice(dataUrl.indexOf(',') + 1)];
-    const buf = Buffer.from(b64, 'base64');
-    if (buf.length === 0 || buf.length > PHOTO_MAX_BYTES) throw appError(400, 'PHOTO_TOO_LARGE', `Foto maksimal ${PHOTO_MAX_BYTES / 1024} KB setelah dikecilkan.`);
-    const info = imageInfo(buf);
-    if (!info || !header.includes(info.mime)) throw appError(400, 'PHOTO_INVALID', 'Isi file bukan gambar PNG, JPEG, atau WebP yang valid.');
-    if (info.width < 64 || info.height < 64 || info.width > 512 || info.height > 512) throw appError(400, 'PHOTO_DIMENSION', 'Ukuran foto harus antara 64 dan 512 piksel.');
+    const { buf, mime, width, height } = parsePhotoDataUrl(dataUrl);
     return this.db.transaction(async (tx) => {
       const c = await this.photoTarget(tx, actor, id);
       await tx.query(
         `INSERT INTO user_photos (user_id, content_type, data, updated_by_user_id) VALUES ($1, $2, $3, $4)
          ON CONFLICT (user_id) DO UPDATE SET content_type = EXCLUDED.content_type, data = EXCLUDED.data, updated_at = now(), updated_by_user_id = EXCLUDED.updated_by_user_id`,
-        [id, info.mime, buf, actor.userId],
+        [id, mime, buf, actor.userId],
       );
       await writeAudit(tx, {
         ...actor, actorUserId: actor.userId, action: 'cashier.photo_set', entityType: 'user', entityId: id,
-        newValues: { cashierName: c.full_name, bytes: buf.length, width: info.width, height: info.height, mime: info.mime },
+        newValues: { cashierName: c.full_name, bytes: buf.length, width, height, mime },
       });
       return { id };
     });

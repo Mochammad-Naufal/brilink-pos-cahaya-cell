@@ -18,7 +18,8 @@ import {
   Clock, 
   ShieldAlert, 
   ArrowUpRight, 
-  ReceiptText 
+  ReceiptText,
+  KeyRound
 } from 'lucide-react';
 
 // Specialized Components
@@ -40,6 +41,8 @@ import { AttentionActionModal } from './components/AttentionActionModal';
 import { CustomDateRangeModal } from './components/CustomDateRangeModal';
 import { useAuth } from './auth/AuthContext.tsx';
 import { SettingsView } from './settings/SettingsView.tsx';
+import { ProfileMenu } from './components/ProfileMenu.tsx';
+import { useOwnerProfile } from './owner/profileApi.ts';
 import { FinanceView } from './finance/FinanceView.tsx';
 
 /** Halaman di luar cakupan MVP yang masih memakai angka contoh. */
@@ -55,7 +58,9 @@ export default function App() {
   const { user, signOut } = useAuth();
   const displayName = user?.fullName ?? 'Owner';
   const firstName = displayName.split(' ')[0];
-  const initials = displayName.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+  const ownerProfile = useOwnerProfile();
+  const [settingsKey, setSettingsKey] = useState(0);
+  const openProfile = () => { setActiveNav('settings'); setSettingsKey((k) => k + 1); };
   // Navigation & States
   const [activeNav, setActiveNav] = useState<string>('dashboard');
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
@@ -238,6 +243,7 @@ export default function App() {
                 const isShift = item.type === 'shift';
                 const isRecon = item.type === 'reconciliation';
                 const isCashLimit = item.type === 'cash_limit';
+                const isReset = item.type === 'password_reset';
 
                 const badgeColor = isShift
                   ? 'bg-amber-50 text-amber-800 border-amber-200'
@@ -245,6 +251,8 @@ export default function App() {
                   ? 'bg-rose-50 text-rose-800 border-rose-200'
                   : isCashLimit
                   ? 'bg-sky-50 text-[#00529C] border-sky-200'
+                  : isReset
+                  ? 'bg-violet-50 text-violet-800 border-violet-200'
                   : 'bg-orange-50 text-orange-800 border-orange-200';
 
                 const borderAccent = isShift
@@ -253,6 +261,8 @@ export default function App() {
                   ? 'border-l-rose-500'
                   : isCashLimit
                   ? 'border-l-[#00529C]'
+                  : isReset
+                  ? 'border-l-violet-500'
                   : 'border-l-orange-500';
 
                 const categoryLabel = isShift
@@ -261,9 +271,11 @@ export default function App() {
                   ? 'Selisih Kas'
                   : isCashLimit
                   ? 'Kas Laci'
+                  : isReset
+                  ? 'Reset Password'
                   : 'Operasional';
 
-                const CategoryIcon = isShift ? Clock : isRecon ? ReceiptText : isCashLimit ? ShieldAlert : AlertTriangle;
+                const CategoryIcon = isShift ? Clock : isRecon ? ReceiptText : isCashLimit ? ShieldAlert : isReset ? KeyRound : AlertTriangle;
 
                 const nominalLabel = isRecon ? 'Selisih:' : 'Kas Laci:';
                 const nominalValue = item.amount
@@ -307,12 +319,13 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedAttentionItem(item);
                           setShowNotifications(false);
+                          if (isReset) handleOwnerNavigate('cashiers', { targetTab: 'cashiers', focusCashierId: item.cashierId ?? '' });
+                          else setSelectedAttentionItem(item);
                         }}
                         className="px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-bold text-white bg-[#FF6600] hover:bg-[#E55C00] active:scale-95 rounded-md sm:rounded-lg transition-all inline-flex items-center gap-1 shadow-2xs cursor-pointer ml-auto shrink-0"
                       >
-                        <span>Tinjau</span>
+                        <span>{isReset ? 'Buka' : 'Tinjau'}</span>
                         <ArrowUpRight className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" />
                       </button>
                     </div>
@@ -392,12 +405,7 @@ export default function App() {
                 {showNotifications && renderNotificationPopover()}
               </div>
 
-              <div 
-                className="w-9 h-9 rounded-full bg-[#001E36] text-white flex items-center justify-center font-extrabold text-xs shadow-xs border-2 border-white ring-1 ring-slate-200 select-none cursor-pointer shrink-0"
-                title={`${displayName} (Owner)`}
-              >
-                {initials}
-              </div>
+              <ProfileMenu name={displayName} photo={ownerProfile.profile?.photo ?? null} onOpenProfile={openProfile} onSignOut={() => void signOut()} />
             </div>
           </div>
 
@@ -451,12 +459,7 @@ export default function App() {
               </div>
 
               {/* Owner Profile Avatar */}
-              <div 
-                className="w-9 h-9 rounded-full bg-[#001E36] text-white flex items-center justify-center font-extrabold text-xs shadow-xs border-2 border-white ring-1 ring-slate-200 select-none cursor-pointer shrink-0"
-                title={`${displayName} (Owner)`}
-              >
-                {initials}
-              </div>
+              <ProfileMenu name={displayName} photo={ownerProfile.profile?.photo ?? null} onOpenProfile={openProfile} onSignOut={() => void signOut()} />
             </div>
           </div>
 
@@ -491,7 +494,7 @@ export default function App() {
               </div>
             )}
             {activeNav === 'settings' ? (
-              <SettingsView />
+              <SettingsView key={settingsKey} profile={ownerProfile} fallbackName={displayName} />
             ) : activeNav === 'reports' ? (
               <CashReportView
                 selectedOutletId={selectedOutletId}

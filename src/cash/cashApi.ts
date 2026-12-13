@@ -1,6 +1,6 @@
 import { apiJson } from '../auth/api.ts';
 
-export type CashCategory = 'CASH_DRAWER' | 'MAIN_CASH' | 'SAFE';
+export type CashCategory = 'CASH_DRAWER' | 'MAIN_CASH' | 'SAFE' | 'BANK_ACCOUNT' | 'DIGITAL_ACCOUNT';
 export interface CashAccount { id: string; name: string; balance: number; cashierName: string | null; shiftOpen: boolean }
 export type PermitStatus = 'ACTIVE' | 'USED' | 'REVOKED' | 'EXPIRED';
 export interface PermitItem {
@@ -12,6 +12,7 @@ export interface CashOverview {
   mainCash: CashAccount | null;
   drawers: CashAccount[];
   totalCash: number;
+  bankAccounts: { count: number; total: number };
   cashiers: { id: string; name: string; shiftOpen: boolean; hasActivePermit: boolean }[];
   permits: PermitItem[];
   pendingReviewCount: number;

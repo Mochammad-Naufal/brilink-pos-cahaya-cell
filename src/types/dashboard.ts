@@ -37,9 +37,11 @@ export interface DailyPerformancePoint {
 
 export interface AttentionItem {
   id: string;
-  type: 'shift' | 'reconciliation' | 'cash_limit' | 'operational';
+  type: 'shift' | 'reconciliation' | 'cash_limit' | 'operational' | 'password_reset';
   title: string;
   description: string;
+  /** Hanya untuk permintaan reset password: kasir yang meminta. */
+  cashierId?: string;
   outletId: string;
   outletName: string;
   amount?: number;

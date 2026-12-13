@@ -8,7 +8,7 @@ import type { Actor } from '../settings/services.service.js';
 import type { CreateSafeDto, CreateTransferDto, GrantPermitDto, ReviewDto, SubmitReconciliationDto } from './cash.schemas.js';
 
 export type CashRole = 'OWNER' | 'CASHIER';
-type CashCategory = 'CASH_DRAWER' | 'MAIN_CASH' | 'SAFE';
+type CashCategory = 'CASH_DRAWER' | 'MAIN_CASH' | 'SAFE' | 'BANK_ACCOUNT' | 'DIGITAL_ACCOUNT';
 
 /** Satu kas pada daftar pencocokan. counted=true: dihitung fisik; false: memakai saldo buku. */
 export interface ReconLine {
@@ -62,6 +62,11 @@ export class CashService {
       `SELECT count(*) n FROM cash_reconciliations WHERE business_id = $1 AND status = 'PENDING_REVIEW'`,
       [businessId],
     );
+    const bank = await this.db.query<{ n: string; total: string }>(
+      `SELECT count(*) n, COALESCE(sum(current_balance), 0) total FROM operational_accounts
+        WHERE business_id = $1 AND is_active AND category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')`,
+      [businessId],
+    );
     const safe = accounts.rows.find((a) => a.category === 'SAFE');
     const main = accounts.rows.find((a) => a.category === 'MAIN_CASH');
     const drawers = accounts.rows.filter((a) => a.category === 'CASH_DRAWER');
@@ -70,6 +75,7 @@ export class CashService {
       mainCash: main ? toAcc(main) : null,
       drawers: drawers.map(toAcc),
       totalCash: accounts.rows.reduce((n, a) => n + Number(a.current_balance), 0),
+      bankAccounts: { count: Number(bank.rows[0].n), total: Number(bank.rows[0].total) },
       cashiers: cashiers.rows.map((c) => ({ id: c.id, name: c.full_name, shiftOpen: c.shift_open, hasActivePermit: c.permit_id !== null })),
       permits: permits.rows.map((p) => ({
         id: p.id, cashierName: p.cashier_name, grantedBy: p.granted_by, note: p.note, expiresAt: p.expires_at,
@@ -235,8 +241,10 @@ export class CashService {
   // ───────────────────────── Pencocokan saldo global ─────────────────────────
 
   /**
-   * Daftar kas pada pencocokan. Brankas dan Kas Induk selalu dihitung. Laci: kasir menghitung lacinya sendiri;
-   * Owner menghitung laci yang shift-nya sedang berjalan. Laci lainnya memakai saldo buku (saldo penutupan shift).
+   * Daftar saldo pada pencocokan. Kas Induk dan semua rekening bank/digital selalu dihitung. Laci: kasir menghitung
+   * lacinya sendiri; Owner menghitung laci yang shift-nya sedang berjalan. Laci lainnya memakai saldo buku (saldo
+   * penutupan shift). Brankas TIDAK dihitung siapa pun: ikut terhitung otomatis dari saldo buku (selisih selalu nol),
+   * dan tidak pernah dikirim ke kasir, sehingga karyawan tidak tahu saldonya.
    * Penguncian per id agar urutan kunci sama dengan postJournal (tidak saling kunci).
    */
   private async lineSet(db: Queryable, businessId: string, performer: { userId: string; role: CashRole }, lock: boolean): Promise<ReconLine[]> {
@@ -246,11 +254,11 @@ export class CashService {
       `SELECT a.id, a.name, a.category, a.current_balance, a.cashier_user_id, u.full_name cashier_name,
               EXISTS (SELECT 1 FROM shifts s WHERE s.cash_drawer_account_id = a.id AND s.status = 'OPEN') shift_open
          FROM operational_accounts a LEFT JOIN users u ON u.id = a.cashier_user_id
-        WHERE a.business_id = $1 AND a.is_active AND a.category IN ('CASH_DRAWER', 'MAIN_CASH', 'SAFE')
+        WHERE a.business_id = $1 AND a.is_active AND a.category IN ('CASH_DRAWER', 'MAIN_CASH', 'SAFE', 'BANK_ACCOUNT', 'DIGITAL_ACCOUNT')
         ORDER BY a.id ${lock ? 'FOR UPDATE OF a' : ''}`,
       [businessId],
     );
-    const order = { SAFE: 0, MAIN_CASH: 1, CASH_DRAWER: 2 } as const;
+    const order = { MAIN_CASH: 0, CASH_DRAWER: 1, BANK_ACCOUNT: 2, DIGITAL_ACCOUNT: 3, SAFE: 4 } as const;
     return rows
       .map((r): ReconLine => ({
         accountId: r.id,
@@ -259,7 +267,9 @@ export class CashService {
         cashierName: r.cashier_name,
         balance: Number(r.current_balance),
         counted:
-          r.category !== 'CASH_DRAWER' ? true : performer.role === 'CASHIER' ? r.cashier_user_id === performer.userId : r.shift_open,
+          r.category === 'SAFE' ? false
+          : r.category !== 'CASH_DRAWER' ? true
+          : performer.role === 'CASHIER' ? r.cashier_user_id === performer.userId : r.shift_open,
       }))
       .sort((a, b) => order[a.category] - order[b.category] || a.name.localeCompare(b.name));
   }
@@ -272,7 +282,7 @@ export class CashService {
     const lines = await this.lineSet(this.db, actor.businessId, { userId: actor.userId, role }, false);
     return {
       lines: lines.filter((l) => l.counted).map((l) => ({ accountId: l.accountId, name: l.name, category: l.category, cashierName: l.cashierName })),
-      bookOnlyCount: lines.filter((l) => !l.counted).length,
+      bookOnlyCount: lines.filter((l) => !l.counted && l.category === 'CASH_DRAWER').length, // Brankas sengaja tidak dihitung di sini
     };
   }
 
@@ -366,7 +376,7 @@ export class CashService {
     }>(
       `SELECT operational_account_id, account_name, category, counted, expected_balance, actual_balance, variance
          FROM cash_reconciliation_lines WHERE reconciliation_id = $1
-        ORDER BY CASE category WHEN 'SAFE' THEN 0 WHEN 'MAIN_CASH' THEN 1 ELSE 2 END, account_name`,
+        ORDER BY CASE category WHEN 'MAIN_CASH' THEN 0 WHEN 'CASH_DRAWER' THEN 1 WHEN 'BANK_ACCOUNT' THEN 2 WHEN 'DIGITAL_ACCOUNT' THEN 3 ELSE 4 END, account_name`,
       [id],
     );
     return {

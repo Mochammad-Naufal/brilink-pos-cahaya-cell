@@ -55,7 +55,7 @@ export function ReconcileDetail({ detail, onBack, onChanged }: { detail: ReconDe
                 <p className="font-semibold text-slate-800">{l.name}</p>
                 {l.counted
                   ? <p className={`font-bold ${varianceCls(l.variance)}`}>{varianceText(l.variance)}</p>
-                  : <p className="text-xs text-slate-400">Tidak dihitung · saldo buku</p>}
+                  : <p className="text-xs text-slate-400">{l.category === 'SAFE' ? 'Otomatis dari catatan' : 'Tidak dihitung · saldo buku'}</p>}
               </div>
               <p className="mt-0.5 text-xs text-slate-500">
                 {l.counted ? <>Hitung <b className="tabular-nums text-slate-700">{rupiah(l.actualBalance)}</b> · sistem <span className="tabular-nums">{rupiah(l.expectedBalance)}</span></> : <span className="tabular-nums">{rupiah(l.expectedBalance)}</span>}

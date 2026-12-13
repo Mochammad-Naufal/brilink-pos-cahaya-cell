@@ -2,7 +2,13 @@ import { useState } from 'react';
 import { btnGhost, btnPrimary, ErrorNote, errorText, Field, inputCls, MoneyInput, rupiah } from '../settings/ui.tsx';
 import type { CountInput, CountLine } from './cashApi.ts';
 
-export const CASH_HINT = { SAFE: 'Uang tunai di brankas', MAIN_CASH: 'Uang tunai di Kas Induk', CASH_DRAWER: 'Uang tunai di laci kasir' } as const;
+export const CASH_HINT = {
+  SAFE: 'Uang tunai di brankas',
+  MAIN_CASH: 'Uang tunai di Kas Induk',
+  CASH_DRAWER: 'Uang tunai di laci kasir',
+  BANK_ACCOUNT: 'Saldo seperti tampak di aplikasi bank',
+  DIGITAL_ACCOUNT: 'Saldo seperti tampak di aplikasi dompet digital',
+} as const;
 const lineTitle = (l: CountLine) => (l.category === 'CASH_DRAWER' ? `Laci ${l.cashierName ?? l.name}` : l.name);
 
 /**
@@ -42,7 +48,7 @@ export function CountForm({ lines, bookOnlyCount, submitLabel, onSubmit }: {
             </li>
           ))}
           <li className="flex items-center justify-between gap-3 bg-slate-50 px-4 py-3 text-sm">
-            <span className="font-bold text-slate-700">Total uang tunai dihitung</span>
+            <span className="font-bold text-slate-700">Total hasil hitung</span>
             <span className="font-extrabold tabular-nums text-[#001E36]">{rupiah(total)}</span>
           </li>
         </ul>
@@ -58,7 +64,7 @@ export function CountForm({ lines, bookOnlyCount, submitLabel, onSubmit }: {
 
   return (
     <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (filled) setStep('review'); }}>
-      <p className="text-sm text-slate-600">Hitung uang tunai yang ada secara fisik di setiap tempat berikut, lalu isi nominalnya.</p>
+      <p className="text-sm text-slate-600">Hitung uang tunai di setiap tempat berikut dan lihat saldo rekeningnya di aplikasi, lalu isi nominalnya.</p>
       <div className="space-y-3">
         {lines.map((l) => (
           <Field key={l.accountId} label={lineTitle(l)} hint={CASH_HINT[l.category]}>

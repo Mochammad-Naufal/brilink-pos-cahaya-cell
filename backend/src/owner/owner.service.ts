@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { appError, assertUuid } from '../common/app-error.js';
+import { parsePhotoDataUrl } from '../common/photo.js';
 import { writeAudit } from '../common/audit.js';
 import { OUTLET_TIME_ZONE } from '../common/ledger.js';
 import { sweepOverdueShifts } from '../common/shift-sweep.js';
@@ -63,6 +64,43 @@ export class OwnerService {
   }
 
   /** Ringkasan dashboard: gerai, KPI periode terpilih, grafik 7/30 hari, dan rekening operasional. */
+  /** Profil Owner yang sedang masuk: nama, username, dan foto (data URL) bila ada. */
+  async profile(actor: Actor) {
+    const { rows } = await this.db.query<{ full_name: string; username: string; business_name: string; photo_type: string | null; photo_data: Buffer | null }>(
+      `SELECT u.full_name, u.username, b.name business_name, ph.content_type photo_type, ph.data photo_data
+         FROM users u JOIN businesses b ON b.id = u.business_id LEFT JOIN user_photos ph ON ph.user_id = u.id
+        WHERE u.id = $1 AND u.business_id = $2 AND u.role = 'OWNER'`,
+      [actor.userId, actor.businessId],
+    );
+    const r = rows[0];
+    if (!r) throw appError(404, 'NOT_FOUND', 'Profil tidak ditemukan');
+    return {
+      fullName: r.full_name, username: r.username, businessName: r.business_name,
+      photo: r.photo_data && r.photo_type ? `data:${r.photo_type};base64,${r.photo_data.toString('base64')}` : null,
+    };
+  }
+
+  async setPhoto(actor: Actor, dataUrl: string) {
+    const { buf, mime, width, height } = parsePhotoDataUrl(dataUrl);
+    await this.db.transaction(async (tx) => {
+      await tx.query(
+        `INSERT INTO user_photos (user_id, content_type, data, updated_by_user_id) VALUES ($1, $2, $3, $1)
+         ON CONFLICT (user_id) DO UPDATE SET content_type = EXCLUDED.content_type, data = EXCLUDED.data, updated_at = now(), updated_by_user_id = EXCLUDED.updated_by_user_id`,
+        [actor.userId, mime, buf],
+      );
+      await writeAudit(tx, { ...actor, actorUserId: actor.userId, action: 'owner.photo_set', entityType: 'user', entityId: actor.userId, newValues: { bytes: buf.length, width, height, mime } });
+    });
+    return this.profile(actor);
+  }
+
+  async deletePhoto(actor: Actor) {
+    await this.db.transaction(async (tx) => {
+      const del = await tx.query(`DELETE FROM user_photos WHERE user_id = $1`, [actor.userId]);
+      if (del.rowCount) await writeAudit(tx, { ...actor, actorUserId: actor.userId, action: 'owner.photo_delete', entityType: 'user', entityId: actor.userId });
+    });
+    return this.profile(actor);
+  }
+
   async overview(actor: Actor, q: RangeQuery) {
     await sweepOverdueShifts(this.db);
     const r = resolveRange(q);
@@ -297,6 +335,13 @@ export class OwnerService {
         WHERE s.business_id = $1 AND s.status = 'OPEN' AND ($2::uuid IS NULL OR s.outlet_id = $2) ORDER BY s.opened_at`,
       [actor.businessId, outletId],
     );
+    const resets = await this.db.query<{ id: string; user_id: string; full_name: string; username: string; requested_at: Date; outlet_id: string | null; outlet_name: string | null }>(
+      `SELECT r.id, u.id user_id, u.full_name, u.username, r.requested_at, o.id outlet_id, o.name outlet_name
+         FROM password_reset_requests r JOIN users u ON u.id = r.user_id LEFT JOIN outlets o ON o.id = u.outlet_id
+        WHERE r.business_id = $1 AND r.resolved_at IS NULL AND u.role = 'CASHIER' AND u.account_status = 'ACTIVE'
+        ORDER BY r.requested_at`,
+      [actor.businessId],
+    );
     const today = isoDate(new Date());
     const special = await this.db.query<{ id: string; code: string; service_name: string; cashier_name: string; standard_fee: string; actual_fee: string; note: string | null; occurred_at: Date; outlet_id: string; outlet_name: string; principal: string }>(
       `SELECT t.id, t.transaction_code code, s.name service_name, u.full_name cashier_name, t.standard_fee, t.actual_fee, t.special_fee_note note, t.occurred_at,
@@ -337,6 +382,12 @@ export class OwnerService {
     });
 
     const attentionItems = [
+      ...resets.rows.map((r) => ({
+        id: `att-reset-${r.id}`, type: 'password_reset' as const, title: 'Permintaan reset password',
+        description: `${r.full_name} (${r.username}) lupa password dan meminta reset sejak ${fmtDateTimeShort(r.requested_at)}.`,
+        outletId: r.outlet_id ?? '', outletName: r.outlet_name ?? '', severity: 'medium' as const, actionLabel: 'Buka data kasir',
+        resolved: false, timestamp: fmtTime(r.requested_at), cashierId: r.user_id,
+      })),
       ...actionItems.filter((a) => a.status === 'pending').map((a) => ({
         id: `att-${a.id}`, type: 'reconciliation' as const, title: a.closeType === 'AUTO' ? a.title : `Selisih ${rp(a.variance)} (${a.variance < 0 ? 'kurang' : 'lebih'})`,
         description: a.description, outletId: a.outletId, outletName: a.outletName, amount: a.variance,

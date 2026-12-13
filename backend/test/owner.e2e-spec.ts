@@ -11,6 +11,7 @@ import { checkIntegrity } from '../scripts/check-integrity.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { grantNow } from './helpers/schedule.js';
+import { dataUrl, makePng } from './helpers/png.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const PASSWORD = 'PasswordUji-12345';
@@ -257,6 +258,50 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
     expect(mine[0].refNumber).toMatch(/^JRN/);
     // laci kasir tidak ikut daftar mutasi rekening
     expect(all.some((m) => m.accountId === c.drawerId)).toBe(false);
+  });
+
+  it('profil Owner: foto bisa diunggah, diganti, dihapus; ditolak untuk kasir dan gambar palsu', async () => {
+    const c = await newCashier();
+    const put = (image: string, token = owner) => request(http()).put('/api/v1/owner/profile/photo').set(as(token)).send({ image });
+    expect((await get('profile', c.token)).status).toBe(403);
+    expect((await put(dataUrl(makePng(128, 128)), c.token)).status).toBe(403);
+    expect((await request(http()).get('/api/v1/owner/profile')).status).toBe(401);
+
+    const before = (await get('profile').expect(200)).body;
+    expect(before).toMatchObject({ photo: null });
+    expect(before.fullName).toBeTruthy();
+    expect(before.username).toBeTruthy();
+    expect(JSON.stringify(before)).not.toMatch(/password|hash/i);
+
+    const set = (await put(dataUrl(makePng(128, 128))).expect(200)).body;
+    expect(set.photo).toMatch(/^data:image\/png;base64,/);
+    await put(dataUrl(makePng(96, 96))).expect(200); // ganti foto
+    expect((await get('profile').expect(200)).body.photo).toMatch(/^data:image\/png;base64,/);
+
+    expect((await put(dataUrl(makePng(32, 32))).expect(400)).body.code).toBe('PHOTO_DIMENSION');
+    expect((await put(dataUrl(Buffer.from('GIF89a' + 'x'.repeat(200), 'latin1'))).expect(400)).body.code).toBe('PHOTO_INVALID');
+    await put('data:text/html;base64,PGI+').expect(400);
+
+    // foto milik kasir tidak ikut berubah
+    expect((await pool.query(`SELECT count(*) n FROM user_photos WHERE user_id = $1`, [c.id])).rows[0].n).toBe('0');
+    const audits = await pool.query(`SELECT action FROM audit_logs WHERE action LIKE 'owner.photo_%' ORDER BY created_at`);
+    expect(audits.rows.length).toBeGreaterThanOrEqual(2);
+
+    const del = (await request(http()).delete('/api/v1/owner/profile/photo').set(as(owner)).expect(200)).body;
+    expect(del.photo).toBeNull();
+    await request(http()).delete('/api/v1/owner/profile/photo').set(as(owner)).expect(200); // hapus ulang aman
+  });
+
+  it('lonceng Owner memuat permintaan reset password kasir sampai Owner meresetnya', async () => {
+    const c = await newCashier();
+    const ids = async () => ((await get('attention').expect(200)).body.attentionItems as { id: string; type: string; cashierId?: string; description: string }[]).filter((a) => a.type === 'password_reset');
+    expect((await ids()).some((a) => a.cashierId === c.id)).toBe(false);
+    await request(http()).post('/api/v1/auth/forgot-password').send({ username: c.username }).expect(202);
+    const item = (await ids()).find((a) => a.cashierId === c.id);
+    expect(item).toBeTruthy();
+    expect(item!.description).toContain(c.username);
+    await request(http()).post(`/api/v1/settings/cashiers/${c.id}/reset-password`).set(as(owner)).expect(200);
+    expect((await ids()).some((a) => a.cashierId === c.id)).toBe(false);
   });
 
   it('pembukuan tetap utuh setelah seluruh pengujian laporan', async () => {

@@ -49,7 +49,7 @@ export function TransactionForm({ options, serviceId: forcedService, onSaved }: 
   const problem = useMemo(() => {
     if (!service) return 'Pilih layanan.';
     if (customerName.trim().length < 2) return 'Isi nama pelanggan.';
-    if (customerPhone.replace(/\D/g, '').length < 8) return 'Isi nomor HP pelanggan yang valid.';
+    if (customerPhone.trim() && customerPhone.replace(/\D/g, '').length < 8) return 'Nomor HP belum valid. Kosongkan bila tidak ada.';
     if (cashIn && !destAccount.trim()) return `Isi ${destLabel.toLowerCase()}.`;
     if (isTransfer && !destName.trim()) return 'Isi nama penerima.';
     if (!self && !accountId) return 'Pilih rekening.';
@@ -122,7 +122,7 @@ export function TransactionForm({ options, serviceId: forcedService, onSaved }: 
 
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Nama pelanggan"><input className={inputCls} value={customerName} maxLength={80} autoComplete="off" onChange={(e) => setCustomerName(e.target.value)} /></Field>
-          <Field label="Nomor HP pelanggan"><input className={inputCls} value={customerPhone} maxLength={30} inputMode="tel" autoComplete="off" onChange={(e) => setCustomerPhone(e.target.value.replace(/[^\d+\s-]/g, ''))} /></Field>
+          <Field label="Nomor HP pelanggan (opsional)"><input className={inputCls} value={customerPhone} maxLength={30} inputMode="tel" autoComplete="off" onChange={(e) => setCustomerPhone(e.target.value.replace(/[^\d+\s-]/g, ''))} /></Field>
           {cashIn && <Field label={destLabel}><input className={inputCls} value={destAccount} maxLength={60} inputMode="numeric" autoComplete="off" onChange={(e) => setDestAccount(e.target.value)} /></Field>}
           {isTransfer && <Field label="Nama penerima"><input className={inputCls} value={destName} maxLength={80} autoComplete="off" onChange={(e) => setDestName(e.target.value)} /></Field>}
         </div>

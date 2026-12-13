@@ -2308,7 +2308,7 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
       {/* 05. KONTEN TAB TERPILIH */}
 
       {/* TAB 1: DATA KASIR (data nyata) */}
-      {activeTab === 'cashiers' && <CashierDataTab onChanged={() => setSummaryKey((n) => n + 1)} />}
+      {activeTab === 'cashiers' && <CashierDataTab onChanged={() => setSummaryKey((n) => n + 1)} focusId={typeof navigationContext?.focusCashierId === 'string' && navigationContext.focusCashierId ? navigationContext.focusCashierId : undefined} />}
 
       {/* TAB 3: JADWAL DAN SHIFT (data nyata, sama dengan menu Jadwal & Absensi) */}
       {activeTab === 'schedule' && <ScheduleView />}

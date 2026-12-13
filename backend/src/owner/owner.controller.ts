@@ -1,10 +1,11 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { Roles } from '../auth/auth.decorators.js';
 import type { AuthedRequest } from '../auth/auth.guard.js';
 import { appError } from '../common/app-error.js';
 import type { Actor } from '../settings/services.service.js';
 import { OwnerService } from './owner.service.js';
+import { setPhotoSchema, type SetPhotoDto } from '../schedule/schedule.schemas.js';
 import { type RangeQuery, type ReviewShiftDto, rangeQuerySchema, reviewShiftSchema } from './owner.schemas.js';
 
 const actorOf = (req: Request): Actor => {
@@ -22,6 +23,19 @@ const parseRange = (query: Record<string, unknown>): RangeQuery => {
 @Controller('owner')
 export class OwnerController {
   constructor(@Inject(OwnerService) private readonly owner: OwnerService) {}
+
+  @Get('profile')
+  profile(@Req() req: Request) {
+    return this.owner.profile(actorOf(req));
+  }
+  @Put('profile/photo')
+  setPhoto(@Body({ schema: setPhotoSchema }) body: SetPhotoDto, @Req() req: Request) {
+    return this.owner.setPhoto(actorOf(req), body.image);
+  }
+  @Delete('profile/photo')
+  deletePhoto(@Req() req: Request) {
+    return this.owner.deletePhoto(actorOf(req));
+  }
 
   @Get('overview')
   overview(@Query() query: Record<string, unknown>, @Req() req: Request) {

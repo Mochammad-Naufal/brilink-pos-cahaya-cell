@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Avatar } from './Avatar.tsx';
 import { PhotoCropper } from './PhotoCropper.tsx';
 import { Drawer } from '../schedule/Drawer.tsx';
@@ -59,12 +59,13 @@ function PasswordPanel({ result, photoFailed, onClose }: { result: CashierWithPa
   );
 }
 
-export function CashierDataTab({ onChanged }: { onChanged?: () => void }) {
+export function CashierDataTab({ onChanged, focusId }: { onChanged?: () => void; focusId?: string }) {
   const [stamp, setStamp] = useState(0);
   const [adding, onAddingChange] = useState(false);
   const { data, error } = useLoad(() => scheduleApi.cashiersOverview(), stamp);
   const [created, setCreated] = useState<null | { result: CashierWithPassword; photoFailed: boolean }>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const focused = useRef<string | null>(null);
   const [showInactive, setShowInactive] = useState(false);
   const all = data?.cashiers ?? [];
   const inactiveCount = all.filter((c) => c.accountStatus === 'INACTIVE').length;
@@ -73,6 +74,13 @@ export function CashierDataTab({ onChanged }: { onChanged?: () => void }) {
   const selected = selectedId ? listAll.find((c) => c.id === selectedId) ?? null : null;
   const refresh = () => { setStamp((n) => n + 1); onChanged?.(); };
   const closeCreated = () => { setCreated(null); refresh(); };
+
+  // Dibuka dari lonceng Owner (permintaan reset password): langsung tampilkan detail kasir tersebut, sekali saja.
+  useEffect(() => {
+    if (!focusId || focused.current === focusId || !data) return;
+    if (data.cashiers.some((c) => c.id === focusId)) { focused.current = focusId; open(focusId); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId, data]);
 
   // Detail memakai riwayat browser supaya tombol Back (HP maupun browser) kembali ke daftar.
   const open = (id: string) => { window.history.pushState({ kasirDetail: id }, ''); setSelectedId(id); };

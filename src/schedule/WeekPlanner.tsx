@@ -1,3 +1,4 @@
+import { useMedia } from '../cashier/useMedia.ts';
 import { useMemo, useState, type FormEvent } from 'react';
 import { settingsApi } from '../settings/settingsApi.ts';
 import { Card, ErrorNote, errorText, Field, inputCls, useLoad } from '../settings/ui.tsx';
@@ -65,6 +66,10 @@ export function WeekPlanner() {
   const [busyCell, setBusyCell] = useState<string | null>(null);
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
   const today = todayIso();
+  const phone = useMedia('(max-width: 639px)');
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  // Di HP satu hari ditampilkan sekaligus. Hari terpilih: pilihan Owner, atau hari ini bila ada di pekan ini, atau Senin.
+  const selDay = pickedDay && days.includes(pickedDay) ? pickedDay : days.includes(today) ? today : days[0];
 
   const tpl = useLoad(() => scheduleApi.templates(), tplStamp);
   const cashiersQ = useLoad(() => settingsApi.cashiers());
@@ -98,12 +103,53 @@ export function WeekPlanner() {
     try { await scheduleApi.cancel(a.id); refresh(); } catch (e) { setError(errorText(e)); }
   }
 
+  /** Isi satu sel jadwal (kasir x tanggal): shift, libur, dan pilihan tambah shift. Dipakai tabel (layar lebar) dan kartu harian (HP). */
+  const renderCell = (c: (typeof cashiers)[number], d: string) => {
+    const key = `${c.id}|${d}`;
+    const list = byCell.get(key) ?? [];
+    const past = d < today;
+    const off = offBy.get(key);
+    return (
+      <>
+            {list.map((a) => {
+              const removable = !a.shiftId && a.status !== 'ABSENT' && new Date(a.endAt).getTime() > Date.now();
+              return (
+                <div key={a.id} title={`${STATUS_LABEL[a.status]}${a.note ? ` · ${a.note}` : ''}`} className={`rounded-lg border px-1.5 py-1 text-[11px] leading-tight transition duration-150 hover:shadow-sm motion-reduce:transition-none ${STATUS_CLS[a.status]}`}>
+                  <div className="flex items-start justify-between gap-1">
+                    <span className="font-bold">{a.name}{a.source === 'AD_HOC' ? ' ⚡' : ''}</span>
+                    {removable && <button aria-label={`Batalkan ${a.name}`} className="-mt-0.5 text-sm font-bold opacity-60 transition hover:opacity-100 active:scale-90" onClick={() => void remove(a)}>×</button>}
+                  </div>
+                  <div className="tabular-nums">{hm(a.startAt)}–{hm(a.endAt)}</div>
+                  {(a.status === 'LATE' || a.status === 'ABSENT') && <div className="font-semibold">{a.status === 'LATE' ? `telat ${a.lateMinutes} mnt` : 'tidak hadir'}</div>}
+                </div>
+              );
+            })}
+            {off && (
+              <div title={off.note ?? undefined} className="fx-fade flex items-start justify-between gap-1 rounded-lg border border-amber-300 bg-amber-100 px-1.5 py-1 text-[11px] font-bold leading-tight text-amber-800">
+                <span>{KIND_LABEL[off.kind]}{off.note && <span className="block truncate font-normal">{off.note}</span>}</span>
+                {!past && <button aria-label={`Hapus ${KIND_LABEL[off.kind]} ${c.fullName} ${d}`} className="-mt-0.5 text-sm opacity-60 transition hover:opacity-100 active:scale-90" onClick={() => void removeOff(off)}>×</button>}
+              </div>
+            )}
+            {!past && !off && templates.length > 0 && (
+              <select
+                aria-label={`Tambah jadwal ${c.fullName} tanggal ${d}`} disabled={busyCell === key} value=""
+                className="w-full cursor-pointer rounded-lg border border-dashed border-slate-300 bg-white px-1 py-1 text-[11px] text-slate-500 transition duration-150 hover:border-[#FF6600] hover:text-[#FF6600] disabled:cursor-wait motion-reduce:transition-none"
+                onChange={(e) => void add(c.id, d, e.target.value)}
+              >
+                <option value="">+ tambah</option>
+                {templates.map((t) => <option key={t.id} value={t.id}>{t.name} {t.startTime}–{t.endTime}</option>)}
+              </select>
+            )}
+      </>
+    );
+  };
+
   return (
     <div className="space-y-4">
       <Card className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button className={btnGhost} aria-label="Minggu sebelumnya" onClick={() => setWeekStart(addDays(weekStart, -7))}>‹</button>
-          <p className="min-w-[11rem] text-center text-sm font-extrabold text-[#001E36]">{rangeLabel(weekStart, addDays(weekStart, 6))}</p>
+          <p className="min-w-[9rem] text-center sm:min-w-[11rem] text-sm font-extrabold text-[#001E36]">{rangeLabel(weekStart, addDays(weekStart, 6))}</p>
           <button className={btnGhost} aria-label="Minggu berikutnya" onClick={() => setWeekStart(addDays(weekStart, 7))}>›</button>
           <button className={btnGhost} onClick={() => setWeekStart(mondayOf(todayIso()))}>Minggu ini</button>
         </div>
@@ -134,6 +180,35 @@ export function WeekPlanner() {
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Belum ada shift aktif. Klik "Kelola Shift" di atas untuk membuat shift pertama (mis. Shift 1 07:00–14:00).</p>
       )}
 
+      {phone ? (
+        <div className="space-y-3">
+          <div role="tablist" aria-label="Pilih hari" className="grid grid-cols-7 gap-1">
+            {days.map((d, i) => {
+              const sel = d === selDay;
+              const count = cashiers.reduce((n, c) => n + (byCell.get(`${c.id}|${d}`)?.length ?? 0), 0);
+              return (
+                <button
+                  key={d} role="tab" aria-selected={sel} onClick={() => setPickedDay(d)}
+                  className={`flex flex-col items-center rounded-xl border py-1.5 text-[11px] font-bold transition duration-150 motion-reduce:transition-none ${sel ? 'border-[#001E36] bg-[#001E36] text-white' : d === today ? 'border-[#FF6600] bg-orange-50 text-[#FF6600]' : 'border-slate-200 bg-white text-slate-500'}`}
+                >
+                  {DAY[(i + 1) % 7]}
+                  <span className="text-base font-extrabold leading-tight">{dayNum(d)}</span>
+                  <span className={`mt-0.5 h-1.5 w-1.5 rounded-full ${count > 0 ? (sel ? 'bg-white' : 'bg-[#FF6600]') : 'bg-transparent'}`} aria-hidden />
+                </button>
+              );
+            })}
+          </div>
+          <div key={selDay} className="fx-fade space-y-2">
+            {cashiers.length === 0 && cashiersQ.data && <Card><p className="text-center text-sm text-slate-500">Belum ada kasir aktif.</p></Card>}
+            {cashiers.map((c) => (
+              <Card key={c.id} className="space-y-2">
+                <p className="text-sm font-bold text-[#001E36]">{c.fullName} <span className="text-[11px] font-normal text-slate-400">@{c.username}</span></p>
+                <div className="space-y-1.5">{renderCell(c, selDay)}</div>
+              </Card>
+            ))}
+          </div>
+        </div>
+      ) : (
       <Card className="!p-0 overflow-x-auto">
         <table className="w-full min-w-[860px] table-fixed border-collapse text-sm">
           <thead>
@@ -151,52 +226,17 @@ export function WeekPlanner() {
             {cashiers.map((c) => (
               <tr key={c.id} className={`border-t border-slate-100 align-top ${rowHover}`}>
                 <td className="px-3 py-2 text-sm font-bold text-[#001E36]">{c.fullName}<span className="block text-[11px] font-normal text-slate-400">@{c.username}</span></td>
-                {days.map((d) => {
-                  const key = `${c.id}|${d}`;
-                  const list = byCell.get(key) ?? [];
-                  const past = d < today;
-                  const off = offBy.get(key);
-                  return (
-                    <td key={d} className={`px-1 py-1.5 ${d === today ? 'bg-orange-50/40' : ''}`}>
-                      <div className="space-y-1">
-                        {list.map((a) => {
-                          const removable = !a.shiftId && a.status !== 'ABSENT' && new Date(a.endAt).getTime() > Date.now();
-                          return (
-                            <div key={a.id} title={`${STATUS_LABEL[a.status]}${a.note ? ` · ${a.note}` : ''}`} className={`rounded-lg border px-1.5 py-1 text-[11px] leading-tight transition duration-150 hover:shadow-sm motion-reduce:transition-none ${STATUS_CLS[a.status]}`}>
-                              <div className="flex items-start justify-between gap-1">
-                                <span className="font-bold">{a.name}{a.source === 'AD_HOC' ? ' ⚡' : ''}</span>
-                                {removable && <button aria-label={`Batalkan ${a.name}`} className="-mt-0.5 text-sm font-bold opacity-60 transition hover:opacity-100 active:scale-90" onClick={() => void remove(a)}>×</button>}
-                              </div>
-                              <div className="tabular-nums">{hm(a.startAt)}–{hm(a.endAt)}</div>
-                              {(a.status === 'LATE' || a.status === 'ABSENT') && <div className="font-semibold">{a.status === 'LATE' ? `telat ${a.lateMinutes} mnt` : 'tidak hadir'}</div>}
-                            </div>
-                          );
-                        })}
-                        {off && (
-                          <div title={off.note ?? undefined} className="fx-fade flex items-start justify-between gap-1 rounded-lg border border-amber-300 bg-amber-100 px-1.5 py-1 text-[11px] font-bold leading-tight text-amber-800">
-                            <span>{KIND_LABEL[off.kind]}{off.note && <span className="block truncate font-normal">{off.note}</span>}</span>
-                            {!past && <button aria-label={`Hapus ${KIND_LABEL[off.kind]} ${c.fullName} ${d}`} className="-mt-0.5 text-sm opacity-60 transition hover:opacity-100 active:scale-90" onClick={() => void removeOff(off)}>×</button>}
-                          </div>
-                        )}
-                        {!past && !off && templates.length > 0 && (
-                          <select
-                            aria-label={`Tambah jadwal ${c.fullName} tanggal ${d}`} disabled={busyCell === key} value=""
-                            className="w-full cursor-pointer rounded-lg border border-dashed border-slate-300 bg-white px-1 py-1 text-[11px] text-slate-500 transition duration-150 hover:border-[#FF6600] hover:text-[#FF6600] disabled:cursor-wait motion-reduce:transition-none"
-                            onChange={(e) => void add(c.id, d, e.target.value)}
-                          >
-                            <option value="">+ tambah</option>
-                            {templates.map((t) => <option key={t.id} value={t.id}>{t.name} {t.startTime}–{t.endTime}</option>)}
-                          </select>
-                        )}
-                      </div>
-                    </td>
-                  );
-                })}
+                {days.map((d) => (
+                  <td key={d} className={`px-1 py-1.5 ${d === today ? 'bg-orange-50/40' : ''}`}>
+                    <div className="space-y-1">{renderCell(c, d)}</div>
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
         </table>
       </Card>
+      )}
       <p className="text-[11px] text-slate-400">⚡ = izin dadakan. Hari libur memblokir jadwal shift biasa (izin dadakan tetap bisa). Kasir hanya bisa absen dan buka shift pada jadwalnya (mulai 30 menit sebelum jam mulai). Shift yang tidak ditutup lebih dari 8 jam setelah jam selesai ditutup otomatis dan muncul di Perlu Tindakan.</p>
     </div>
   );

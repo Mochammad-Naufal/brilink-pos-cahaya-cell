@@ -108,18 +108,20 @@ export function ReconcileTab({ onPendingChange }: { onPendingChange?: () => void
       <Card className="space-y-4">
         <div>
           <h2 className="text-base font-extrabold text-[#001E36]">Pencocokan saldo global</h2>
-          <p className="mt-0.5 text-sm text-slate-500">Cocokkan uang tunai yang ada dengan catatan sistem: Brankas, Kas Induk, dan laci kasir.</p>
+          <p className="mt-0.5 text-sm text-slate-500">Cocokkan uang tunai dan saldo rekening dengan catatan sistem. Brankas ikut terhitung otomatis dan tidak perlu dihitung.</p>
         </div>
         {o && (
-          <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
             {[
-              { label: 'Brankas', value: o.safe ? rupiah(o.safe.balance) : 'Belum ada' },
-              { label: 'Kas Induk', value: o.mainCash ? rupiah(o.mainCash.balance) : '—' },
-              { label: `Laci kasir (${o.drawers.length})`, value: rupiah(drawerTotal) },
+              { label: 'Kas Induk', value: o.mainCash ? rupiah(o.mainCash.balance) : '—', note: 'dihitung' },
+              { label: `Laci kasir (${o.drawers.length})`, value: rupiah(drawerTotal), note: 'dihitung' },
+              { label: `Rekening (${o.bankAccounts.count})`, value: rupiah(o.bankAccounts.total), note: 'dihitung' },
+              { label: 'Brankas', value: o.safe ? rupiah(o.safe.balance) : 'Belum ada', note: 'otomatis dari catatan' },
             ].map((t) => (
               <div key={t.label} className="rounded-xl bg-slate-50 p-2.5">
                 <p className="text-[11px] font-semibold text-slate-500">{t.label}</p>
                 <p className="mt-0.5 text-[13px] font-extrabold tabular-nums text-[#001E36] sm:text-base">{t.value}</p>
+                <p className="text-[10px] text-slate-400">{t.note}</p>
               </div>
             ))}
           </div>
