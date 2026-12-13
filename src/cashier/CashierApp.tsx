@@ -11,6 +11,7 @@ import { BrandMark } from '../auth/BrandMark.tsx';
 import { BottomSheet } from './BottomSheet.tsx';
 import { CashierNav, type Tab } from './CashierNav.tsx';
 import { ProfileMenu } from './ProfileMenu.tsx';
+import { ReconcileCard } from './ReconcileCard.tsx';
 import { ServicePicker } from './ServicePicker.tsx';
 import { SummaryCards } from './SummaryCards.tsx';
 import { useMedia } from './useMedia.ts';
@@ -113,6 +114,7 @@ export function CashierApp() {
 
         {s && tab === 'catat' && (
           <>
+            <ReconcileCard refreshKey={stamp} />
             <div className="mx-auto max-w-3xl lg:max-w-none"><SummaryCards state={s} /></div>
             {saved && (
               <div role="status" className="fx-fade mx-auto flex max-w-3xl items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 lg:max-w-none">

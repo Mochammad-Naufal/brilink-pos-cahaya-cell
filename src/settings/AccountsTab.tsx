@@ -3,7 +3,7 @@ import { settingsApi, type AccountCategory, type AccountItem } from './settingsA
 import { Badge, btnGhost, btnPrimary, Card, ErrorNote, errorText, Field, inputCls, MoneyInput, rupiah, useLoad } from './ui.tsx';
 
 const CATEGORY_LABEL: Record<AccountCategory, string> = {
-  MAIN_CASH: 'Kas Induk', CASH_DRAWER: 'Laci kasir', BANK_ACCOUNT: 'Rekening bank', DIGITAL_ACCOUNT: 'Dompet digital',
+  MAIN_CASH: 'Kas Induk', SAFE: 'Brankas', CASH_DRAWER: 'Laci kasir', BANK_ACCOUNT: 'Rekening bank', DIGITAL_ACCOUNT: 'Dompet digital',
 };
 
 function AccountRow({ a, onChanged }: { a: AccountItem; onChanged: () => void }) {

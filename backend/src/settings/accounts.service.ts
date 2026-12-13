@@ -8,7 +8,7 @@ import type { CreateAccountDto, UpdateAccountDto } from './settings.schemas.js';
 
 interface AccountRow {
   id: string;
-  category: 'CASH_DRAWER' | 'MAIN_CASH' | 'BANK_ACCOUNT' | 'DIGITAL_ACCOUNT';
+  category: 'CASH_DRAWER' | 'MAIN_CASH' | 'SAFE' | 'BANK_ACCOUNT' | 'DIGITAL_ACCOUNT';
   name: string;
   institution_name: string | null;
   opening_balance: string;
@@ -26,7 +26,7 @@ const toAccount = (a: AccountRow) => ({
   currentBalance: Number(a.current_balance),
   isActive: a.is_active,
   cashierName: a.cashier_name,
-  // Laci kasir dikelola lewat akun kasir; Kas Induk dibuat sistem. Keduanya tidak diubah dari sini.
+  // Laci kasir dikelola lewat akun kasir; Kas Induk dibuat sistem; Brankas diatur dari Keuangan. Ketiganya tidak diubah dari sini.
   editable: a.category === 'BANK_ACCOUNT' || a.category === 'DIGITAL_ACCOUNT',
 });
 
@@ -35,7 +35,7 @@ const LIST_SQL = `
          u.full_name AS cashier_name
     FROM operational_accounts a LEFT JOIN users u ON u.id = a.cashier_user_id
    WHERE a.business_id = $1 AND ($2::uuid IS NULL OR a.id = $2)
-   ORDER BY CASE a.category WHEN 'MAIN_CASH' THEN 0 WHEN 'BANK_ACCOUNT' THEN 1 WHEN 'DIGITAL_ACCOUNT' THEN 2 ELSE 3 END, a.name`;
+   ORDER BY CASE a.category WHEN 'MAIN_CASH' THEN 0 WHEN 'SAFE' THEN 1 WHEN 'BANK_ACCOUNT' THEN 2 WHEN 'DIGITAL_ACCOUNT' THEN 3 ELSE 4 END, a.name`;
 
 @Injectable()
 export class AccountsService {
@@ -83,8 +83,8 @@ export class AccountsService {
       );
       const row = locked.rows[0];
       if (!row) throw appError(404, 'NOT_FOUND', 'Rekening tidak ditemukan');
-      if (row.category === 'CASH_DRAWER' || row.category === 'MAIN_CASH') {
-        throw appError(400, 'ACCOUNT_NOT_EDITABLE', 'Laci kasir dan Kas Induk tidak diubah dari sini.');
+      if (row.category === 'CASH_DRAWER' || row.category === 'MAIN_CASH' || row.category === 'SAFE') {
+        throw appError(400, 'ACCOUNT_NOT_EDITABLE', 'Laci kasir, Kas Induk, dan Brankas tidak diubah dari sini.');
       }
       if (dto.isActive === false && Number(row.current_balance) !== 0) {
         throw appError(409, 'ACCOUNT_HAS_BALANCE', 'Rekening yang masih memiliki saldo tidak bisa dinonaktifkan. Kosongkan atau pindahkan saldonya terlebih dahulu.');

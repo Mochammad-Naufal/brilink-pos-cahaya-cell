@@ -11,7 +11,7 @@ export interface ServiceItem {
   id: string; code: string; name: string; fundFlow: FundFlow;
   feeFollowsPrincipalAccount: boolean; isActive: boolean; tiers: FeeTier[];
 }
-export type AccountCategory = 'CASH_DRAWER' | 'MAIN_CASH' | 'BANK_ACCOUNT' | 'DIGITAL_ACCOUNT';
+export type AccountCategory = 'CASH_DRAWER' | 'MAIN_CASH' | 'SAFE' | 'BANK_ACCOUNT' | 'DIGITAL_ACCOUNT';
 export interface AccountItem {
   id: string; category: AccountCategory; name: string; institutionName: string | null;
   openingBalance: number; currentBalance: number; isActive: boolean; cashierName: string | null; editable: boolean;

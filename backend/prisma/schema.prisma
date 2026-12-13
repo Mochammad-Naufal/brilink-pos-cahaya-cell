@@ -35,6 +35,8 @@ enum AccountCategory {
   MAIN_CASH
   BANK_ACCOUNT
   DIGITAL_ACCOUNT
+  /// Brankas: kas tersendiri di luar Kas Induk (satu per outlet).
+  SAFE
 }
 
 enum CoaType {
@@ -113,6 +115,7 @@ enum JournalSource {
   COMMISSION_SETTLEMENT
   FINANCE_ENTRY
   FINANCE_ENTRY_REVERSAL
+  CASH_RECONCILIATION
 }
 
 enum EntrySide {
@@ -157,6 +160,8 @@ model Business {
   commissionSettlements CommissionSettlement[]
   financeCategories  FinanceCategory[]
   financeEntries     FinanceEntry[]
+  cashPermits        CashReconciliationPermit[]
+  cashReconciliations CashReconciliation[]
 }
 
 model Outlet {
@@ -187,6 +192,7 @@ model Outlet {
   @@index([businessId, isActive])
   @@map("outlets")
   financeEntries FinanceEntry[]
+  cashReconciliations CashReconciliation[]
 }
 
 // ───────────────────────── Pengguna & sesi ─────────────────────────
@@ -240,6 +246,10 @@ model User {
   @@map("users")
   commissionSettlements CommissionSettlement[]
   financeEntries FinanceEntry[]
+  cashPermitsReceived CashReconciliationPermit[] @relation("PermitCashier")
+  cashPermitsGranted  CashReconciliationPermit[] @relation("PermitGrantor")
+  cashReconPerformed  CashReconciliation[]       @relation("ReconPerformer")
+  cashReconReviewed   CashReconciliation[]       @relation("ReconReviewer")
 }
 
 model UserSession {
@@ -325,6 +335,7 @@ model OperationalAccount {
   @@map("operational_accounts")
   commissionSettlements CommissionSettlement[]
   financeEntries FinanceEntry[]
+  cashReconciliationLines CashReconciliationLine[]
 }
 
 model JournalEntry {
@@ -364,6 +375,7 @@ model JournalEntry {
   @@index([businessId, entryDate])
   @@map("journal_entries")
   commissionSettlements CommissionSettlement[]
+  cashReconAdjustments CashReconciliation[] @relation("ReconAdjustmentJournal")
 }
 
 /// Buku besar: hanya boleh ditambah (append-only), dijaga trigger di SQL migrasi.
@@ -857,4 +869,83 @@ model FinanceEntry {
 
   @@index([businessId, entryDate])
   @@map("finance_entries")
+}
+
+/// Izin sementara dari Owner agar satu kasir boleh melakukan pencocokan saldo global (sekali pakai, ada batas waktu).
+model CashReconciliationPermit {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId      String    @map("business_id") @db.Uuid
+  cashierUserId   String    @map("cashier_user_id") @db.Uuid
+  grantedByUserId String    @map("granted_by_user_id") @db.Uuid
+  note            String?
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(6)
+  /// ACTIVE, USED, REVOKED, atau EXPIRED.
+  status          String    @default("ACTIVE")
+  usedAt          DateTime? @map("used_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business        Business              @relation(fields: [businessId], references: [id])
+  cashier         User                  @relation("PermitCashier", fields: [cashierUserId], references: [id])
+  grantedBy       User                  @relation("PermitGrantor", fields: [grantedByUserId], references: [id])
+  reconciliations CashReconciliation[]
+
+  @@index([businessId, createdAt])
+  @@map("cash_reconciliation_permits")
+}
+
+/// Hasil satu kali pencocokan saldo global. Selisih baru dibukukan setelah Owner menyetujui.
+model CashReconciliation {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId          String    @map("business_id") @db.Uuid
+  outletId            String    @map("outlet_id") @db.Uuid
+  idempotencyKey      String    @map("idempotency_key")
+  performedByUserId   String    @map("performed_by_user_id") @db.Uuid
+  /// OWNER atau CASHIER_PERMIT.
+  source              String
+  permitId            String?   @map("permit_id") @db.Uuid
+  /// NO_VARIANCE, PENDING_REVIEW, APPROVED, atau DISMISSED.
+  status              String
+  hasVariance         Boolean   @map("has_variance")
+  totalExpected       BigInt    @map("total_expected")
+  totalActual         BigInt    @map("total_actual")
+  totalVariance       BigInt    @map("total_variance")
+  note                String?
+  countedAt           DateTime  @default(now()) @map("counted_at") @db.Timestamptz(6)
+  reviewedByUserId    String?   @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt          DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  reviewNote          String?   @map("review_note")
+  adjustmentJournalId String?   @map("adjustment_journal_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business          Business                  @relation(fields: [businessId], references: [id])
+  outlet            Outlet                    @relation(fields: [outletId], references: [id])
+  performedBy       User                      @relation("ReconPerformer", fields: [performedByUserId], references: [id])
+  permit            CashReconciliationPermit? @relation(fields: [permitId], references: [id])
+  reviewedBy        User?                     @relation("ReconReviewer", fields: [reviewedByUserId], references: [id])
+  adjustmentJournal JournalEntry?             @relation("ReconAdjustmentJournal", fields: [adjustmentJournalId], references: [id])
+  lines             CashReconciliationLine[]
+
+  @@unique([businessId, idempotencyKey])
+  @@index([businessId, countedAt])
+  @@map("cash_reconciliations")
+}
+
+/// Rincian per kas pada satu pencocokan. counted=false berarti memakai saldo buku (tidak dihitung fisik).
+model CashReconciliationLine {
+  id                   String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reconciliationId     String  @map("reconciliation_id") @db.Uuid
+  operationalAccountId String  @map("operational_account_id") @db.Uuid
+  accountName          String  @map("account_name")
+  category             String
+  counted              Boolean
+  expectedBalance      BigInt  @map("expected_balance")
+  actualBalance        BigInt  @map("actual_balance")
+  variance             BigInt
+
+  reconciliation CashReconciliation  @relation(fields: [reconciliationId], references: [id])
+  account        OperationalAccount  @relation(fields: [operationalAccountId], references: [id])
+
+  @@unique([reconciliationId, operationalAccountId])
+  @@map("cash_reconciliation_lines")
 }

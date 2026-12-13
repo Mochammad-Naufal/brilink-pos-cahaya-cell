@@ -14,7 +14,7 @@ const DEFAULTS: Array<[Kind, string]> = [
   ['EXPENSE', 'Perlengkapan dan alat tulis'], ['EXPENSE', 'Pengeluaran lain-lain'], ['INCOME', 'Pemasukan lain-lain'],
 ];
 /** Rekening yang boleh dipakai: bukan laci kasir (saldonya dijaga lewat shift). */
-const ALLOWED_ACCOUNTS = ['MAIN_CASH', 'BANK_ACCOUNT', 'DIGITAL_ACCOUNT'];
+const ALLOWED_ACCOUNTS = ['MAIN_CASH', 'SAFE', 'BANK_ACCOUNT', 'DIGITAL_ACCOUNT'];
 const MAX_BACKDATE_DAYS = 62;
 const MAX_REPORT_DAYS = 366;
 
@@ -146,7 +146,7 @@ export class FinanceService {
         `SELECT id, name, coa_account_id, outlet_id, category::text, current_balance FROM operational_accounts
           WHERE id = $1 AND business_id = $2 AND is_active FOR UPDATE`, [dto.accountId, actor.businessId],
       )).rows[0];
-      if (!acc || !ALLOWED_ACCOUNTS.includes(acc.category)) throw appError(400, 'INVALID_ACCOUNT', 'Pilih Kas Induk atau rekening bank/digital yang aktif.');
+      if (!acc || !ALLOWED_ACCOUNTS.includes(acc.category)) throw appError(400, 'INVALID_ACCOUNT', 'Pilih Kas Induk, Brankas, atau rekening bank/digital yang aktif.');
       if (dto.kind === 'EXPENSE' && Number(acc.current_balance) < dto.amount) {
         throw appError(409, 'INSUFFICIENT_BALANCE', `Saldo ${acc.name} kurang Rp${(dto.amount - Number(acc.current_balance)).toLocaleString('id-ID')} dari pengeluaran ini.`);
       }

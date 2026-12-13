@@ -74,7 +74,7 @@ export class OwnerService {
 
     const outlets = await this.db.query<{ id: string; code: string; name: string; address: string | null; cash: string; digital: string; tx: string; vol: string; fee: string; cashier: string | null; opened_at: Date | null }>(
       `SELECT o.id, o.code, o.name, o.address,
-              COALESCE((SELECT sum(current_balance) FROM operational_accounts a WHERE a.outlet_id = o.id AND a.category IN ('CASH_DRAWER', 'MAIN_CASH')), 0) cash,
+              COALESCE((SELECT sum(current_balance) FROM operational_accounts a WHERE a.outlet_id = o.id AND a.category IN ('CASH_DRAWER', 'MAIN_CASH', 'SAFE')), 0) cash,
               COALESCE((SELECT sum(current_balance) FROM operational_accounts a WHERE a.outlet_id = o.id AND a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')), 0) digital,
               (SELECT count(*) FROM transactions t WHERE t.outlet_id = o.id AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 2)}) tx,
               (SELECT COALESCE(sum(principal_amount), 0) FROM transactions t WHERE t.outlet_id = o.id AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 2)}) vol,
@@ -92,7 +92,7 @@ export class OwnerService {
       [actor.businessId, outletId],
     );
     const bal = await this.db.query<{ cash: string; digital: string }>(
-      `SELECT COALESCE(sum(current_balance) FILTER (WHERE category IN ('CASH_DRAWER', 'MAIN_CASH')), 0) cash,
+      `SELECT COALESCE(sum(current_balance) FILTER (WHERE category IN ('CASH_DRAWER', 'MAIN_CASH', 'SAFE')), 0) cash,
               COALESCE(sum(current_balance) FILTER (WHERE category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')), 0) digital
          FROM operational_accounts WHERE business_id = $1 AND ($2::uuid IS NULL OR outlet_id = $2)`,
       [actor.businessId, outletId],

@@ -3,7 +3,7 @@ import { ApiError } from '../auth/api.ts';
 import { Badge, Card, ErrorNote, Field, MoneyInput, btnPrimary, errorText, inputCls, rupiah, useLoad } from '../settings/ui.tsx';
 import { cashierApi, type CloseResult } from './cashierApi.ts';
 
-const CATEGORY: Record<string, string> = { CASH_DRAWER: 'Laci kas', MAIN_CASH: 'Kas Induk', BANK_ACCOUNT: 'Rekening bank', DIGITAL_ACCOUNT: 'Rekening digital' };
+const CATEGORY: Record<string, string> = { CASH_DRAWER: 'Laci kas', MAIN_CASH: 'Kas Induk', SAFE: 'Brankas', BANK_ACCOUNT: 'Rekening bank', DIGITAL_ACCOUNT: 'Rekening digital' };
 
 export function CloseShift({ onClosed }: { onClosed: () => void }) {
   const { data, error: loadError } = useLoad(() => cashierApi.closingPreview());

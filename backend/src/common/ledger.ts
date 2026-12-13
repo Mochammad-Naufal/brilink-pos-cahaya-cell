@@ -1,7 +1,7 @@
 import type { Queryable } from '../database/database.service.js';
 import { appError } from './app-error.js';
 
-export type FundCategory = 'CASH_DRAWER' | 'MAIN_CASH' | 'BANK_ACCOUNT' | 'DIGITAL_ACCOUNT';
+export type FundCategory = 'CASH_DRAWER' | 'MAIN_CASH' | 'SAFE' | 'BANK_ACCOUNT' | 'DIGITAL_ACCOUNT';
 
 /** Zona waktu operasional outlet (MVP: satu zona). Dipakai untuk tanggal jurnal dan periode nomor dokumen. */
 export const OUTLET_TIME_ZONE = 'Asia/Jakarta';
@@ -131,7 +131,7 @@ export interface PostJournalInput {
   businessId: string;
   outletId: string;
   kind: 'STANDARD' | 'ADJUSTMENT' | 'REVERSAL';
-  source: 'TRANSACTION' | 'SHIFT_VARIANCE' | 'COMMISSION_SETTLEMENT' | 'FINANCE_ENTRY' | 'FINANCE_ENTRY_REVERSAL';
+  source: 'TRANSACTION' | 'SHIFT_VARIANCE' | 'COMMISSION_SETTLEMENT' | 'FINANCE_ENTRY' | 'FINANCE_ENTRY_REVERSAL' | 'ACCOUNT_TRANSFER' | 'CASH_RECONCILIATION';
   sourceId: string;
   /** Tanggal jurnal (YYYY-MM-DD, zona outlet). Kosong = hari ini. */
   entryDate?: string;

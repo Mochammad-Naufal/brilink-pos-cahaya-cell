@@ -89,6 +89,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
           id: 'analytics',
           label: 'Performa Bisnis',
           icon: <TrendingUp className="w-5 h-5 stroke-[2.2]" />,
+          badge: 'Segera',
         },
         {
           id: 'finance',
@@ -212,7 +213,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
   // Handle item click
   const handleItemClick = (id: string) => {
     // Items with 'Segera' badge are upcoming features
-    const comingSoonIds = ['activity'];
+    const comingSoonIds = ['activity', 'analytics'];
     if (comingSoonIds.includes(id)) {
       alert(`Fitur "${navGroups.flatMap(g => g.items).find(i => i.id === id)?.label}" akan tersedia pada pembaruan berikutnya.`);
     } else if (id === 'logout') {
@@ -266,7 +267,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
                 <div className="space-y-0.5">
                   {group.items.map((item) => {
                     const isActive = activeNav === item.id;
-                    const isComingSoon = ['activity'].includes(item.id);
+                    const isComingSoon = ['activity', 'analytics'].includes(item.id);
                     return (
                       <button
                         key={item.id}
@@ -408,7 +409,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
                     <div className="space-y-1">
                       {group.items.map((item) => {
                         const isActive = activeNav === item.id;
-                        const isComingSoon = ['activity'].includes(item.id);
+                        const isComingSoon = ['activity', 'analytics'].includes(item.id);
                         return (
                           <button
                             key={item.id}
