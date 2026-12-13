@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
-/** Panel yang naik dari bawah (HP) atau tampil di tengah (layar lebar). Esc atau klik latar menutupnya. */
+/** Panel yang naik dari bawah (HP) atau tampil di tengah (layar lebar). Esc atau klik latar menutupnya. Dirender di <body> agar tidak terkurung lapisan tumpuk induknya. */
 export function BottomSheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -10,8 +11,8 @@ export function BottomSheet({ title, onClose, children }: { title: string; onClo
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('keydown', key); before?.focus?.(); };
   }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center sm:items-center">
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center">
       <div className="fx-backdrop absolute inset-0 bg-[#001E36]/50" onClick={onClose} aria-hidden="true" />
       <div
         ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
@@ -25,6 +26,7 @@ export function BottomSheet({ title, onClose, children }: { title: string; onClo
         </div>
         <div className="overflow-y-auto px-4 pb-6">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
