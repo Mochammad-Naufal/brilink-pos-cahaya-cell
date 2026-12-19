@@ -220,6 +220,48 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
     await request(http()).patch(`/api/v1/owner/shifts/${shift.id}/review`).set(as(owner)).send({ status: 'APPROVED' }).expect(400);
   });
 
+  it('arus kas: dua kantong, hanya uang yang benar-benar bergerak; saldo awal, jurnal batal, dan pembaliknya tidak dihitung', async () => {
+    const flow = async (q = 'period=today') => (await get(`cashflow?${q}`).expect(200)).body;
+    const before = await flow();
+    const c = await newCashier(0);
+    const bank = await newBank(5_000_000); // saldo awal tidak termasuk arus kas
+    await c.open();
+    await c.trx({ serviceId: transferId, principalAccountId: bank, principalAmount: 100_000, feePaymentMethod: 'CASH' }).expect(201); // laci +105k, rekening -100k
+    await c.trx({ serviceId: tarikId, principalAccountId: bank, principalAmount: 600_000, feePaymentMethod: 'TRANSFER' }).expect(201); // laci -600k, rekening +610k
+
+    const cats = (await request(http()).get('/api/v1/finance/categories').set(as(owner)).expect(200)).body as { id: string; kind: string }[];
+    const income = cats.find((x) => x.kind === 'INCOME')!.id;
+    const expense = cats.find((x) => x.kind === 'EXPENSE')!.id;
+    const fin = (body: object) => request(http()).post('/api/v1/finance/entries').set(as(owner)).send(body);
+    await fin({ kind: 'INCOME', categoryId: income, accountId: bank, amount: 300_000 }).expect(201);
+    await fin({ kind: 'EXPENSE', categoryId: expense, accountId: bank, amount: 120_000 }).expect(201);
+    const voided = (await fin({ kind: 'INCOME', categoryId: income, accountId: bank, amount: 50_000 }).expect(201)).body.id as string;
+    await request(http()).post(`/api/v1/finance/entries/${voided}/reverse`).set(as(owner)).send({ reason: 'Salah catat' }).expect(200);
+
+    const after = await flow();
+    expect(after.cash.in - before.cash.in).toBe(105_000);
+    expect(after.cash.out - before.cash.out).toBe(600_000);
+    expect(after.accounts.in - before.accounts.in).toBe(610_000 + 300_000); // tarik tunai + fee, pemasukan lain (yang dibatalkan tidak ikut)
+    expect(after.accounts.out - before.accounts.out).toBe(100_000 + 120_000);
+    expect(after.cash.net).toBe(after.cash.in - after.cash.out);
+    expect(after.accounts.net).toBe(after.accounts.in - after.accounts.out);
+    expect(after.net).toBe(after.cash.net + after.accounts.net);
+    expect(after.net - before.net).toBe(15_000 + 300_000 - 120_000); // fee transaksi + pemasukan lain - pengeluaran; uang pokok pelanggan saling meniadakan
+    // grafik harian: 7 hari = 7 titik, hari ini memuat seluruh perubahan
+    const week = await flow('period=7d');
+    expect(week.daily).toHaveLength(7);
+    expect(week.daily.reduce((a: number, d: { net: number }) => a + d.net, 0)).toBe(week.net);
+    expect(await flow('period=30d').then((x) => x.daily.length)).toBe(30);
+    // periode kosong: tanpa pergerakan, tidak ada pembanding
+    const empty = await flow('period=custom&from=2020-01-01&to=2020-01-07');
+    expect(empty).toMatchObject({ net: 0, previousNet: 0, growthPercent: null, cash: { in: 0, out: 0, net: 0 }, accounts: { in: 0, out: 0, net: 0 } });
+    expect(empty.daily).toHaveLength(7);
+    // hanya Owner
+    await request(http()).get('/api/v1/owner/cashflow').set(as(c.token)).expect(403);
+    await request(http()).get('/api/v1/owner/cashflow').expect(401);
+    await get('cashflow?period=custom&from=2020-02-01&to=2020-01-01').expect(400);
+  });
+
   it('shift tanpa selisih tidak masuk Pusat Perhatian; shift aktif dan fee khusus masuk pemantauan', async () => {
     const c = await newCashier(500_000);
     const bank = await newBank(5_000_000);

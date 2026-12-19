@@ -18,29 +18,31 @@ import {
   Layers 
 } from 'lucide-react';
 import { AttentionItem, OperationalAccount } from '../types/dashboard';
+import { ownerApi, type Cashflow } from '../owner/ownerApi';
 import { formatIDR } from '../utils/format';
 import { AllAccountsModal } from './AllAccountsModal';
 
-const cashflowData = {
-  '7H': {
-    net: 'Rp 14.850.000',
-    growth: '+8,4% vs minggu lalu',
-    inflow: 'Rp 38.200.000',
-    outflow: 'Rp 23.350.000',
-  },
-  '30H': {
-    net: 'Rp 46.200.000',
-    growth: '+12,1% vs periode lalu',
-    inflow: 'Rp 118.000.000',
-    outflow: 'Rp 71.800.000',
-  },
-  'Bulan Ini': {
-    net: 'Rp 48.500.000',
-    growth: '+14,2% vs bulan lalu',
-    inflow: 'Rp 125.000.000',
-    outflow: 'Rp 76.500.000',
-  },
-};
+const CASHFLOW_TABS = [
+  { label: '7H', period: '7d' },
+  { label: '30H', period: '30d' },
+  { label: 'Bulan Ini', period: 'month' },
+] as const;
+type CashflowTab = (typeof CASHFLOW_TABS)[number]['label'];
+
+/** Rp 1.250.000, atau -Rp 1.250.000 untuk nilai negatif. */
+const rupiahSigned = (v: number) => (v < 0 ? `-${formatIDR(Math.abs(v))}` : formatIDR(v));
+
+/** Garis dan area grafik kecil dari saldo bersih harian; garis datar bila semua nilainya sama. */
+function sparklinePaths(values: number[]): { line: string; area: string } {
+  const W = 240, top = 4, bottom = 28;
+  if (values.length === 0) return { line: '', area: '' };
+  const min = Math.min(...values), max = Math.max(...values);
+  const y = (v: number) => (max === min ? (top + bottom) / 2 : bottom - ((v - min) / (max - min)) * (bottom - top));
+  const x = (i: number) => (values.length === 1 ? W / 2 : (i / (values.length - 1)) * W);
+  const pts = values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+  const line = values.length === 1 ? `M 0,${y(values[0]).toFixed(1)} L ${W},${y(values[0]).toFixed(1)}` : `M ${pts.join(' L ')}`;
+  return { line, area: `${line} L ${W},32 L 0,32 Z` };
+}
 
 // ----------------------------------------------------------------------
 // 1. AasthaAttentionWidget (Placed in Row 1 next to Business Performance)
@@ -388,11 +390,14 @@ export const AasthaAttentionWidget: React.FC<AasthaAttentionWidgetProps> = ({
 // ------------------------------------------------------------------------------------
 export interface AasthaOperationalWidgetsProps {
   accounts: OperationalAccount[];
+  /** Gerai yang dipilih di filter global ('all' atau kosong = semua). */
+  outletId?: string;
   isLoading?: boolean;
 }
 
 export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> = ({
   accounts,
+  outletId,
   isLoading = false,
 }) => {
   const [activeAccountIndex, setActiveAccountIndex] = useState(0);
@@ -401,7 +406,25 @@ export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> =
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncTimestamp, setSyncTimestamp] = useState<string | null>(null);
-  const [cashflowPeriod, setCashflowPeriod] = useState<'7H' | '30H' | 'Bulan Ini'>('Bulan Ini');
+  const [cashflowTab, setCashflowTab] = useState<CashflowTab>('7H');
+  const [cashflow, setCashflow] = useState<Cashflow | null>(null);
+  const [cashflowError, setCashflowError] = useState(false);
+  const [cashflowReload, setCashflowReload] = useState(0);
+
+  // Arus kas nyata dari pembukuan; dimuat ulang saat periode atau gerai berganti, dan tiap menit.
+  useEffect(() => {
+    let cancelled = false;
+    const period = CASHFLOW_TABS.find((t) => t.label === cashflowTab)!.period;
+    const load = () => {
+      ownerApi.cashflow({ period, outletId })
+        .then((c) => { if (!cancelled) { setCashflow(c); setCashflowError(false); } })
+        .catch(() => { if (!cancelled) setCashflowError(true); });
+    };
+    setCashflow(null);
+    load();
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60_000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [cashflowTab, outletId, cashflowReload]);
 
   const toggleReveal = (id: string) => {
     setRevealAccount((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -669,84 +692,108 @@ export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> =
         </div>
       </div>
 
-      {/* Bottom Card: Ringkasan Arus Kas (Flexes to fill remaining height & align with table) */}
-      <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-2xs flex-1 flex flex-col justify-between">
-        {/* Header: Judul & Tab 7H, 30H, Bulan Ini */}
+      {/* Bottom Card: Ringkasan Arus Kas (data nyata dari pembukuan; mengisi sisa tinggi kolom) */}
+      <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-2xs flex-1 flex flex-col justify-between gap-3">
         <div>
           <div className="flex items-center justify-between gap-2">
             <h4 className="text-xs sm:text-[13px] font-extrabold text-[#001E36]">Ringkasan Arus Kas</h4>
-            
-            <div className="bg-slate-100 p-0.5 rounded-full flex items-center gap-0.5 text-[10px]">
-              {(['7H', '30H', 'Bulan Ini'] as const).map((tab) => (
+
+            <div className="bg-slate-100 p-0.5 rounded-full flex items-center gap-0.5 text-[10px]" role="tablist" aria-label="Periode arus kas">
+              {CASHFLOW_TABS.map((tab) => (
                 <button
-                  key={tab}
-                  onClick={() => setCashflowPeriod(tab)}
+                  key={tab.label}
+                  role="tab"
+                  aria-selected={cashflowTab === tab.label}
+                  onClick={() => setCashflowTab(tab.label)}
                   className={`px-2 py-0.5 rounded-full transition-all text-[10px] cursor-pointer ${
-                    cashflowPeriod === tab
+                    cashflowTab === tab.label
                       ? 'bg-white text-[#001E36] font-bold shadow-xs'
                       : 'text-slate-500 hover:text-[#001E36] font-medium'
                   }`}
                 >
-                  {tab}
+                  {tab.label}
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Arus Kas Bersih & Pertumbuhan */}
-          <div className="mt-2.5 flex items-baseline justify-between gap-2">
-            <div>
-              <span className="text-[10px] text-slate-400 font-medium block">Arus Kas Bersih</span>
-              <span className="text-base sm:text-lg font-extrabold text-[#001E36] tabular-nums tracking-tight block mt-0.5">
-                {cashflowData[cashflowPeriod].net}
-              </span>
+          {cashflowError ? (
+            <div className="mt-3 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-2">
+              <span>Arus kas belum bisa dimuat.</span>
+              <button type="button" onClick={() => setCashflowReload((n) => n + 1)} className="font-bold text-[#00529C] hover:underline cursor-pointer shrink-0">Coba lagi</button>
             </div>
+          ) : !cashflow ? (
+            <div className="mt-3 space-y-2 animate-pulse" aria-busy="true" aria-label="Memuat arus kas">
+              <div className="h-3 w-24 bg-slate-100 rounded" />
+              <div className="h-6 w-40 bg-slate-100 rounded" />
+              <div className="h-8 w-full bg-slate-100 rounded" />
+            </div>
+          ) : (
+            <>
+              <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[10px] text-slate-400 font-medium block">Arus Kas Bersih</span>
+                  <span className={`text-base sm:text-lg font-extrabold tabular-nums tracking-tight block mt-0.5 ${cashflow.net < 0 ? 'text-rose-600' : 'text-[#001E36]'}`}>
+                    {rupiahSigned(cashflow.net)}
+                  </span>
+                </div>
+                {cashflow.growthPercent === null ? (
+                  <span className="text-[10px] font-bold text-slate-500 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200 whitespace-nowrap">Belum ada pembanding</span>
+                ) : (
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${cashflow.growthPercent >= 0 ? 'text-emerald-600 bg-emerald-50 border-emerald-100' : 'text-rose-600 bg-rose-50 border-rose-100'}`}>
+                    {cashflow.growthPercent > 0 ? '+' : ''}{cashflow.growthPercent.toLocaleString('id-ID')}% vs periode sebelumnya
+                  </span>
+                )}
+              </div>
 
-            <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100 whitespace-nowrap">
-              {cashflowData[cashflowPeriod].growth}
-            </span>
-          </div>
-
-          {/* Minimalist Smooth Sparkline SVG */}
-          <div className="my-2 h-7 sm:h-8 w-full overflow-hidden">
-            <svg viewBox="0 0 240 32" className="w-full h-full overflow-visible" preserveAspectRatio="none">
-              <defs>
-                <linearGradient id="cashflowGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="#10B981" stopOpacity="0.18" />
-                  <stop offset="100%" stopColor="#10B981" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M 0,26 C 30,22 60,10 90,14 C 120,18 150,6 180,10 C 210,14 230,6 240,4 L 240,32 L 0,32 Z"
-                fill="url(#cashflowGrad)"
-              />
-              <path
-                d="M 0,26 C 30,22 60,10 90,14 C 120,18 150,6 180,10 C 210,14 230,6 240,4"
-                fill="none"
-                stroke="#10B981"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
+              <div className="my-2 h-7 sm:h-8 w-full overflow-hidden" role="img" aria-label={`Grafik arus kas bersih harian, ${cashflow.daily.length} hari`}>
+                {(() => {
+                  const { line, area } = sparklinePaths(cashflow.daily.map((d) => d.net));
+                  const color = cashflow.net < 0 ? '#E11D48' : '#10B981';
+                  return (
+                    <svg viewBox="0 0 240 32" className="w-full h-full overflow-visible" preserveAspectRatio="none">
+                      <defs>
+                        <linearGradient id="cashflowGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                          <stop offset="0%" stopColor={color} stopOpacity="0.18" />
+                          <stop offset="100%" stopColor={color} stopOpacity="0.0" />
+                        </linearGradient>
+                      </defs>
+                      <path d={area} fill="url(#cashflowGrad)" />
+                      <path d={line} fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    </svg>
+                  );
+                })()}
+              </div>
+            </>
+          )}
         </div>
 
-        {/* Rincian Pemasukan & Pengeluaran (2 Kolom dengan Pembagi Vertikal Tipis 0.5px) */}
-        <div className="grid grid-cols-2 gap-3 items-center pt-2 border-t border-slate-100">
-          <div style={{ borderRight: '0.5px solid rgba(226, 232, 240, 0.9)' }} className="pr-2.5">
-            <span className="text-[10px] text-slate-400 font-medium block">Pemasukan</span>
-            <span className="text-xs sm:text-[13px] font-extrabold text-[#001E36] tabular-nums block mt-0.5">
-              {cashflowData[cashflowPeriod].inflow}
-            </span>
+        {cashflow && !cashflowError && (
+          <div>
+            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+              {([
+                { title: 'Kas tunai', flow: cashflow.cash },
+                { title: 'Rekening bank & digital', flow: cashflow.accounts },
+              ] as const).map(({ title, flow }, i) => (
+                <div key={title} style={i === 0 ? { borderRight: '0.5px solid rgba(226, 232, 240, 0.9)' } : undefined} className={i === 0 ? 'pr-2.5' : 'pl-1'}>
+                  <span className="text-[10px] text-slate-500 font-bold block truncate">{title}</span>
+                  {([['Masuk', flow.in, 'text-[#001E36]'], ['Keluar', flow.out, 'text-[#001E36]'], ['Bersih', flow.net, flow.net < 0 ? 'text-rose-600' : 'text-emerald-700']] as const).map(([label, value, tone]) => (
+                    <div key={label} className="flex items-baseline justify-between gap-1 mt-0.5">
+                      <span className="text-[10px] text-slate-400 font-medium">{label}</span>
+                      <span className={`text-[11px] sm:text-xs font-extrabold tabular-nums ${tone}`}>{rupiahSigned(value)}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            {cashflow.cash.in + cashflow.cash.out + cashflow.accounts.in + cashflow.accounts.out === 0 && (
+              <p className="text-[10px] text-slate-500 font-medium mt-2">Belum ada pergerakan kas pada periode ini.</p>
+            )}
+            <p className="text-[9px] text-slate-400 leading-snug mt-2">
+              Hanya uang yang benar-benar bergerak. Pemindahan antar kas dan rekening sendiri tidak dihitung.
+            </p>
           </div>
-
-          <div className="pl-1">
-            <span className="text-[10px] text-slate-400 font-medium block">Pengeluaran</span>
-            <span className="text-xs sm:text-[13px] font-extrabold text-[#001E36] tabular-nums block mt-0.5">
-              {cashflowData[cashflowPeriod].outflow}
-            </span>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Comprehensive All Accounts Management Modal */}
