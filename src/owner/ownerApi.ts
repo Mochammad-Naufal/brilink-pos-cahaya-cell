@@ -26,12 +26,22 @@ const qs = (p: RangeParams) => {
   return u.toString();
 };
 
+/** Keputusan Owner atas selisih shift. RESOLVED wajib menyertakan hasil; NOT_CASHIER_FAULT wajib beralasan. */
+export interface ReviewDecision {
+  status: 'REVIEWED' | 'RESOLVED';
+  outcome?: 'CASHIER_FAULT' | 'NOT_CASHIER_FAULT';
+  note?: string;
+}
+
 export const ownerApi = {
   overview: (p: RangeParams) => apiJson<Overview>(`/owner/overview?${qs(p)}`),
   transactions: (p: RangeParams) => apiJson<Transaction[]>(`/owner/transactions?${qs(p)}`),
   shifts: (p: RangeParams) => apiJson<ShiftAuditRecord[]>(`/owner/shifts?${qs(p)}`),
   mutations: (p: RangeParams) => apiJson<AccountMutationRecord[]>(`/owner/mutations?${qs(p)}`),
   attention: (p: RangeParams) => apiJson<Attention>(`/owner/attention?${qs(p)}`),
-  reviewShift: (shiftId: string, status: 'REVIEWED' | 'RESOLVED', note?: string) =>
-    apiJson<{ id: string; ownerReviewStatus: string }>(`/owner/shifts/${shiftId}/review`, { method: 'PATCH', body: { status, ...(note ? { note } : {}) } }),
+  reviewShift: (shiftId: string, d: ReviewDecision) =>
+    apiJson<{ id: string; ownerReviewStatus: string; outcome: string | null }>(`/owner/shifts/${shiftId}/review`, {
+      method: 'PATCH',
+      body: { status: d.status, ...(d.outcome ? { outcome: d.outcome } : {}), ...(d.note ? { note: d.note } : {}) },
+    }),
 };

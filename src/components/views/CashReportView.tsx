@@ -1,3 +1,5 @@
+import { VarianceDecisionForm } from '../VarianceReviewModal';
+import type { ReviewDecision } from '../../owner/ownerApi';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { 
   Building2, 
@@ -41,7 +43,7 @@ interface CashReportViewProps {
   shifts: ShiftAuditRecord[];
   mutations: AccountMutationRecord[];
   /** Owner menandai selisih shift ditinjau/selesai (penanda saja, pembukuan tidak berubah). */
-  onReviewShift: (shiftId: string, status: 'REVIEWED' | 'RESOLVED', note?: string) => Promise<void>;
+  onReviewShift: (shiftId: string, decision: ReviewDecision) => Promise<boolean>;
   isLoading?: boolean;
   navigationContext?: Record<string, string | number | boolean> | null;
 }
@@ -65,15 +67,13 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
 
   // State untuk perbaikan audit kas (UI Only Modal & Toast)
   const [selectedDetailShift, setSelectedDetailShift] = useState<ShiftAuditRecord | null>(null);
-  const [reviewNote, setReviewNote] = useState('');
   const [reviewBusy, setReviewBusy] = useState(false);
-  const submitReview = async (status: 'REVIEWED' | 'RESOLVED') => {
+  const submitReview = async (decision: ReviewDecision) => {
     if (!selectedDetailShift) return;
     setReviewBusy(true);
-    await onReviewShift(selectedDetailShift.id, status, reviewNote.trim() || undefined);
+    const ok = await onReviewShift(selectedDetailShift.id, decision);
     setReviewBusy(false);
-    setReviewNote('');
-    setSelectedDetailShift(null);
+    if (ok) setSelectedDetailShift(null);
   };
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const shiftsSectionRef = useRef<HTMLDivElement>(null);
@@ -1933,35 +1933,8 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                     Tinjauan Owner:{' '}
                     {selectedDetailShift.ownerReviewStatus === 'RESOLVED' ? 'Selesai' : selectedDetailShift.ownerReviewStatus === 'REVIEWED' ? 'Sudah ditinjau, masih dipantau' : 'Belum ditinjau'}
                   </div>
-                  <p className="text-slate-600">Selisih sudah dibukukan saat kasir menutup shift. Tombol di bawah hanya menandai status tinjauan Anda dan tidak mengubah saldo.</p>
                   {selectedDetailShift.ownerReviewStatus !== 'RESOLVED' && (
-                    <>
-                      <input
-                        value={reviewNote}
-                        onChange={(e) => setReviewNote(e.target.value)}
-                        maxLength={300}
-                        placeholder="Catatan tinjauan (opsional)"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-[#001E36]"
-                      />
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          disabled={reviewBusy}
-                          onClick={() => void submitReview('REVIEWED')}
-                          className="text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 px-3 py-2 rounded-lg disabled:opacity-60 cursor-pointer"
-                        >
-                          Tandai sudah ditinjau
-                        </button>
-                        <button
-                          type="button"
-                          disabled={reviewBusy}
-                          onClick={() => void submitReview('RESOLVED')}
-                          className="text-xs font-bold text-white bg-[#00529C] hover:bg-[#003d75] px-3 py-2 rounded-lg disabled:opacity-60 cursor-pointer"
-                        >
-                          Tandai selesai
-                        </button>
-                      </div>
-                    </>
+                    <VarianceDecisionForm busy={reviewBusy} onSubmit={(d) => void submitReview(d)} />
                   )}
                 </div>
               )}

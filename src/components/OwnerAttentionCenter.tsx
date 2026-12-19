@@ -53,7 +53,8 @@ interface OwnerAttentionCenterProps {
   actionItems: OwnerActionItem[];
   monitoringItems: OwnerMonitoringItem[];
   selectedPeriod?: string;
-  onActionUpdate: (id: string, status: OwnerActionStatus, note?: string) => void;
+  /** Membuka modal Tinjau untuk selisih shift (keputusan dibuat di sana). */
+  onReviewVariance: (item: OwnerActionItem) => void;
   onMonitoringUpdate: (id: string) => void;
   onNavigate: (page: string, contextPayload?: Record<string, string | number | boolean>) => void;
 }
@@ -62,10 +63,15 @@ export const OwnerAttentionCenter: React.FC<OwnerAttentionCenterProps> = ({
   actionItems,
   monitoringItems,
   selectedPeriod = '7d',
-  onActionUpdate,
+  onReviewVariance,
   onMonitoringUpdate,
   onNavigate
 }) => {
+  // Backend saat ini hanya mengirim tindakan jenis selisih kas, dan keputusannya dibuat di modal Tinjau (VarianceReviewModal).
+  const onActionUpdate = (id: string, _status?: OwnerActionStatus, _note?: string) => {
+    const found = actionItems.find((a) => a.id === id);
+    if (found?.type === 'cash_variance') onReviewVariance(found);
+  };
   // Modal states
   const [selectedActionItem, setSelectedActionItem] = useState<EnrichedOwnerActionItem | null>(null);
   const [selectedMonitoringItem, setSelectedMonitoringItem] = useState<OwnerMonitoringItem | null>(null);
@@ -765,7 +771,7 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
                 <span>Alasan Kasir & Analisis Kebutuhan</span>
               </h5>
               <p className="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                "{item.reason}"
+                "{item.cashierNote || item.reason}"
               </p>
               <div className="text-[11px] text-slate-500 space-y-1 pt-1">
                 <p>• Rekomendasi Sumber Dana: <strong>BritAma Bisnis Operasional</strong> (Kas Digital)</p>
@@ -883,7 +889,7 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
             <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2">
               <h5 className="font-bold text-[#001E36] flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>Keterangan Investigasi Kas</span>
+                <span>Penjelasan Kasir</span>
               </h5>
               <p className="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
                 "{item.reason}"
@@ -895,8 +901,8 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
           </div>
         )}
 
-        {/* Form Catatan / Instruksi Owner */}
-        <div className="pt-2">
+        {/* Form Catatan / Instruksi Owner (selisih kas memakai catatan di modal Tinjau) */}
+        {item.type !== 'cash_variance' && <div className="pt-2">
           <label className="text-xs font-bold text-[#001E36] mb-1.5 block">
             Catatan / Instruksi Owner (Opsional)
           </label>
@@ -907,7 +913,7 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
             rows={2}
             className="w-full text-xs p-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00529C]/30 focus:border-[#00529C] transition-all resize-none"
           />
-        </div>
+        </div>}
 
         {/* Konfirmasi Penolakan jika dipilih */}
         {isConfirmingReject && (
@@ -976,7 +982,7 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
                 onClick={() => onInvestigate(note)}
                 className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 font-bold text-xs transition-colors cursor-pointer"
               >
-                Tandai Telah Diperiksa
+                {item.type === 'cash_variance' ? 'Tinjau selisih' : 'Tandai Telah Diperiksa'}
               </button>
 
               <button

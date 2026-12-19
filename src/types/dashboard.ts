@@ -164,6 +164,15 @@ export type OwnerActionType =
 
 export type OwnerActionStatus = 'pending' | 'approved' | 'rejected' | 'investigated';
 
+/** Satu kejadian di Riwayat Selisih untuk satu shift. */
+export interface VarianceHistoryEntry {
+  eventType: 'DETECTED' | 'MONITORING' | 'CONFIRMED_CASHIER' | 'NOT_CASHIER_FAULT' | string;
+  occurredAt: string;
+  /** Null bila dilakukan sistem (shift ditutup otomatis). */
+  actorName: string | null;
+  note: string | null;
+}
+
 export interface OwnerActionItem {
   id: string;
   type: OwnerActionType;
@@ -190,6 +199,12 @@ export interface OwnerActionItem {
   shiftName?: string;
   /** AUTO = kasir lupa menutup shift; sistem menutupnya otomatis tanpa hitung kas fisik. */
   closeType?: 'MANUAL' | 'AUTO';
+  /** Hanya untuk cash_variance: shift yang ditinjau, rincian selisih per rekening, penjelasan kasir, catatan tinjauan, dan riwayatnya. */
+  shiftId?: string;
+  varianceDetail?: string;
+  cashierNote?: string;
+  reviewNote?: string;
+  history?: VarianceHistoryEntry[];
   expenseCategory?: string;
   urgencyReason?: string;
   targetNavigation?: 'transactions' | 'reports' | 'cashiers' | 'finance';

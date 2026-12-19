@@ -315,14 +315,16 @@ export class OwnerService {
     await sweepOverdueShifts(this.db);
     const variance = await this.db.query<{
       id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date; closed_at: Date | null;
-      review: string; review_note: string | null; total_variance: string | null; expected: string | null; actual: string | null; detail: string | null; close_type: 'MANUAL' | 'AUTO';
+      review: string; review_note: string | null; total_variance: string | null; expected: string | null; actual: string | null; detail: string | null; cashier_note: string | null; close_type: 'MANUAL' | 'AUTO';
     }>(
       `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at, s.closed_at,
               s.owner_review_status review, s.owner_review_note review_note, s.close_type,
               (SELECT sum(c.variance) FROM shift_account_closings c WHERE c.shift_id = s.id) total_variance,
               dc.expected_balance expected, dc.actual_balance actual,
               (SELECT string_agg(a.name || ' ' || CASE WHEN c.variance < 0 THEN 'kurang ' ELSE 'lebih ' END || abs(c.variance)::text, ', ' ORDER BY a.name)
-                 FROM shift_account_closings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id AND c.variance <> 0) detail
+                 FROM shift_account_closings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id AND c.variance <> 0) detail,
+              (SELECT string_agg(a.name || ': ' || c.note, '; ' ORDER BY a.name)
+                 FROM shift_account_closings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id AND c.variance <> 0 AND c.note IS NOT NULL) cashier_note
          FROM shifts s JOIN users u ON u.id = s.cashier_user_id JOIN outlets o ON o.id = s.outlet_id
          LEFT JOIN shift_account_closings dc ON dc.shift_id = s.id AND dc.operational_account_id = s.cash_drawer_account_id
         WHERE s.business_id = $1 AND s.status = 'CLOSED' AND (s.has_variance OR s.close_type = 'AUTO') AND s.owner_review_status <> 'RESOLVED'
@@ -353,6 +355,16 @@ export class OwnerService {
       [actor.businessId, today, outletId],
     );
 
+    // Riwayat kejadian tiap selisih (muncul, ditinjau, dikonfirmasi), terlama dulu.
+    const histRows = variance.rows.length === 0 ? [] : (await this.db.query<{ shift_id: string; event_type: string; occurred_at: Date; actor_name: string | null; note: string | null }>(
+      `SELECT e.shift_id, e.event_type, e.occurred_at, u.full_name actor_name, e.note
+         FROM variance_events e LEFT JOIN users u ON u.id = e.actor_user_id
+        WHERE e.business_id = $1 AND e.shift_id = ANY($2::uuid[]) ORDER BY e.occurred_at, e.created_at`,
+      [actor.businessId, variance.rows.map((v) => v.id)],
+    )).rows;
+    const historyOf = (shiftId: string) => histRows.filter((h) => h.shift_id === shiftId)
+      .map((h) => ({ eventType: h.event_type, occurredAt: fmtDateTimeShort(h.occurred_at), actorName: h.actor_name, note: h.note }));
+
     const actionItems = variance.rows.map((v) => {
       // amount/variance = total selisih semua rekening yang dihitung; systemCash/actualCash = hitungan laci kasir.
       const sys = n(v.expected);
@@ -377,6 +389,11 @@ export class OwnerService {
         shiftName: `Shift ${shiftLabel(v.opened_at)}`,
         amount: diff, variance: diff, systemCash: sys, actualCash: act,
         reason: v.review_note ?? v.detail ?? (auto ? 'Shift ditutup otomatis oleh sistem' : undefined),
+        shiftId: v.id,
+        varianceDetail: v.detail ?? undefined,
+        cashierNote: v.cashier_note ?? undefined,
+        reviewNote: v.review_note ?? undefined,
+        history: historyOf(v.id),
         targetNavigation: 'reports' as const,
         contextPayload: { targetTab: 'shifts', statusFilter: 'discrepancy', shiftId: v.id },
       };

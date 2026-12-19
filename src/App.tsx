@@ -1,10 +1,10 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { formatIDR } from './utils/format';
 import { addDays, longDate, rangeLabel, todayIso } from './utils/dates';
-import { ownerApi } from './owner/ownerApi';
+import { ownerApi, type ReviewDecision } from './owner/ownerApi';
 import { useOwnerData } from './owner/useOwnerData';
 
-import { Transaction, AttentionItem, OwnerActionStatus } from './types/dashboard';
+import { Transaction, OwnerActionItem } from './types/dashboard';
 
 // Lucide Icons
 import { 
@@ -37,7 +37,7 @@ import { AdaptiveNavigationRail } from './components/AdaptiveNavigationRail';
 
 // Modals
 import { TransactionDetailModal } from './components/TransactionDetailModal';
-import { AttentionActionModal } from './components/AttentionActionModal';
+import { VarianceReviewModal } from './components/VarianceReviewModal';
 import { CustomDateRangeModal } from './components/CustomDateRangeModal';
 import { useAuth } from './auth/AuthContext.tsx';
 import { SettingsView } from './settings/SettingsView.tsx';
@@ -89,7 +89,6 @@ export default function App() {
 
   // Active Modals
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
-  const [selectedAttentionItem, setSelectedAttentionItem] = useState<AttentionItem | null>(null);
   const [showNotifications, setShowNotifications] = useState(false);
   const desktopNotificationRef = useRef<HTMLDivElement>(null);
   const mobileNotificationRef = useRef<HTMLDivElement>(null);
@@ -154,24 +153,24 @@ export default function App() {
 
   const failMessage = (e: unknown) => (e instanceof Error ? e.message : 'Terjadi kesalahan. Coba lagi.');
 
-  /** Owner menandai selisih shift (ditinjau / selesai). Hanya penanda; pembukuan tidak berubah. */
-  const handleReviewShift = async (shiftId: string, status: 'REVIEWED' | 'RESOLVED', note?: string) => {
+  /** Keputusan Owner atas selisih shift. Mengembalikan true bila tersimpan. Pembukuan tidak berubah. */
+  const handleReviewShift = async (shiftId: string, decision: ReviewDecision): Promise<boolean> => {
     try {
-      await ownerApi.reviewShift(shiftId, status, note);
+      await ownerApi.reviewShift(shiftId, decision);
       setNotice(null);
       await reload();
+      return true;
     } catch (e) {
       setNotice(failMessage(e));
+      return false;
     }
   };
 
-  const handleResolveAttention = (itemId: string, note: string) => {
-    if (itemId.startsWith('att-var-')) void handleReviewShift(itemId.slice('att-var-'.length), 'RESOLVED', note || undefined);
-  };
-
-  const handleOwnerActionUpdate = (id: string, status: OwnerActionStatus, note?: string) => {
-    if (!id.startsWith('var-')) return;
-    void handleReviewShift(id.slice('var-'.length), status === 'approved' ? 'RESOLVED' : 'REVIEWED', note || undefined);
+  const [reviewingVariance, setReviewingVariance] = useState<OwnerActionItem | null>(null);
+  /** Membuka modal Tinjau untuk satu selisih; item lonceng "att-var-<shift>" dicocokkan ke "var-<shift>" di daftar tindakan. */
+  const openVarianceReview = (actionItemId: string) => {
+    const found = actionItems.find((a) => a.id === actionItemId);
+    if (found) setReviewingVariance(found);
   };
 
   const [navigationContext, setNavigationContext] = useState<Record<string, string | number | boolean> | null>(null);
@@ -321,7 +320,8 @@ export default function App() {
                         onClick={() => {
                           setShowNotifications(false);
                           if (isReset) handleOwnerNavigate('cashiers', { targetTab: 'cashiers', focusCashierId: item.cashierId ?? '' });
-                          else setSelectedAttentionItem(item);
+                          else if (item.id.startsWith('att-var-')) openVarianceReview(`var-${item.id.slice('att-var-'.length)}`);
+                          else handleOwnerNavigate('reports', { targetTab: 'shifts' });
                         }}
                         className="px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-bold text-white bg-[#FF6600] hover:bg-[#E55C00] active:scale-95 rounded-md sm:rounded-lg transition-all inline-flex items-center gap-1 shadow-2xs cursor-pointer ml-auto shrink-0"
                       >
@@ -540,7 +540,7 @@ export default function App() {
                   actionItems={actionItems}
                   monitoringItems={monitoringItems}
                   selectedPeriod={selectedPeriod}
-                  onActionUpdate={handleOwnerActionUpdate}
+                  onReviewVariance={setReviewingVariance}
                   onMonitoringUpdate={handleOwnerMonitoringUpdate}
                   onNavigate={handleOwnerNavigate}
                 />
@@ -602,10 +602,10 @@ export default function App() {
         onClose={() => setSelectedTransaction(null)}
       />
 
-      <AttentionActionModal
-        item={selectedAttentionItem}
-        onClose={() => setSelectedAttentionItem(null)}
-        onResolve={handleResolveAttention}
+      <VarianceReviewModal
+        item={reviewingVariance}
+        onDecide={handleReviewShift}
+        onClose={() => setReviewingVariance(null)}
       />
 
       {/* Custom Date Range Picker Modal */}
