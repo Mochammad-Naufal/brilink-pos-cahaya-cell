@@ -11,8 +11,19 @@ export const rangeQuerySchema = z.object({
 });
 export type RangeQuery = z.infer<typeof rangeQuerySchema>;
 
-export const reviewShiftSchema = z.strictObject({
-  status: z.enum(['REVIEWED', 'RESOLVED']),
-  note: z.string().trim().max(300).optional(),
-});
+/**
+ * REVIEWED = tinjauan disimpan, selisih tetap dipantau. RESOLVED = keputusan akhir dan wajib menyebut hasilnya:
+ * CASHIER_FAULT (dikonfirmasi sebagai selisih kasir) atau NOT_CASHIER_FAULT (bukan kesalahan kasir; catatan wajib).
+ */
+export const reviewShiftSchema = z
+  .strictObject({
+    status: z.enum(['REVIEWED', 'RESOLVED']),
+    outcome: z.enum(['CASHIER_FAULT', 'NOT_CASHIER_FAULT']).optional(),
+    note: z.string().trim().max(300).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.status === 'RESOLVED' && !v.outcome) ctx.addIssue({ code: 'custom', path: ['outcome'], message: 'Pilih hasil tinjauan: selisih kasir atau bukan kesalahan kasir.' });
+    if (v.status === 'REVIEWED' && v.outcome) ctx.addIssue({ code: 'custom', path: ['outcome'], message: 'Hasil hanya diisi saat menandai selesai.' });
+    if (v.outcome === 'NOT_CASHIER_FAULT' && !v.note?.trim()) ctx.addIssue({ code: 'custom', path: ['note'], message: 'Isi alasan bahwa ini bukan kesalahan kasir.' });
+  });
 export type ReviewShiftDto = z.infer<typeof reviewShiftSchema>;

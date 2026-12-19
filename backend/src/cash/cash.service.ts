@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { appError, assertUuid, isUniqueViolation } from '../common/app-error.js';
 import { writeAudit } from '../common/audit.js';
+import { describeVariance, recordVarianceEvent } from '../common/variance-events.js';
 import { createFundAccount, defaultOutletId, nextNumber, localPeriod, postJournal, systemCoaId, type JournalLine } from '../common/ledger.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
 import type { Actor } from '../settings/services.service.js';
@@ -358,6 +359,13 @@ export class CashService {
         ...actor, actorUserId: actor.userId, action: 'cash.reconciliation.submit', entityType: 'cash_reconciliation', entityId: id,
         newValues: { source: role, hasVariance, totalVariance: totalActual - totalExpected },
       });
+      if (hasVariance) {
+        await recordVarianceEvent(tx, {
+          businessId: actor.businessId, outletId, reconciliationId: id, eventType: 'DETECTED',
+          cashierUserId: role === 'OWNER' ? null : actor.userId, actorUserId: actor.userId, amount: totalActual - totalExpected,
+          detail: describeVariance(rows.map((r) => ({ name: r.name, variance: r.variance }))), note: dto.note,
+        });
+      }
       return id;
     });
   }
@@ -392,8 +400,8 @@ export class CashService {
   async approve(actor: Actor, id: string, dto: ReviewDto) {
     assertUuid(id, 'Pencocokan');
     await this.db.transaction(async (tx) => {
-      const r = await tx.query<{ status: string; outlet_id: string }>(
-        `SELECT status, outlet_id FROM cash_reconciliations WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+      const r = await tx.query<{ status: string; outlet_id: string; cashier_user_id: string | null }>(
+        `SELECT status, outlet_id, CASE WHEN source = 'CASHIER_PERMIT' THEN performed_by_user_id END cashier_user_id FROM cash_reconciliations WHERE id = $1 AND business_id = $2 FOR UPDATE`,
         [id, actor.businessId],
       );
       if (!r.rows[0]) throw appError(404, 'NOT_FOUND', 'Pencocokan tidak ditemukan');
@@ -426,6 +434,10 @@ export class CashService {
         ...actor, actorUserId: actor.userId, action: 'cash.reconciliation.approve', entityType: 'cash_reconciliation', entityId: id,
         newValues: { adjusted: diffs.rows.map((d) => ({ name: d.account_name, variance: Number(d.variance) })) },
       });
+      await recordVarianceEvent(tx, {
+        businessId: actor.businessId, outletId: r.rows[0].outlet_id, reconciliationId: id, eventType: 'APPROVED', cashierUserId: r.rows[0].cashier_user_id,
+        actorUserId: actor.userId, amount: diffs.rows.reduce((a, d) => a + Number(d.variance), 0), note: dto.note, journalId,
+      });
     });
     return this.detail(actor.businessId, id);
   }
@@ -436,11 +448,19 @@ export class CashService {
     const note = dto.note?.trim();
     if (!note) throw appError(400, 'NOTE_REQUIRED', 'Isi alasan tidak membukukan selisih.');
     await this.db.transaction(async (tx) => {
-      const r = await tx.query<{ status: string }>(`SELECT status FROM cash_reconciliations WHERE id = $1 AND business_id = $2 FOR UPDATE`, [id, actor.businessId]);
+      const r = await tx.query<{ status: string; outlet_id: string; cashier_user_id: string | null; total_variance: string }>(
+        `SELECT status, outlet_id, total_variance, CASE WHEN source = 'CASHIER_PERMIT' THEN performed_by_user_id END cashier_user_id
+           FROM cash_reconciliations WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+        [id, actor.businessId],
+      );
       if (!r.rows[0]) throw appError(404, 'NOT_FOUND', 'Pencocokan tidak ditemukan');
       if (r.rows[0].status !== 'PENDING_REVIEW') throw appError(409, 'NOT_PENDING', 'Pencocokan ini sudah ditinjau atau tidak memiliki selisih.');
       await tx.query(`UPDATE cash_reconciliations SET status = 'DISMISSED', reviewed_by_user_id = $2, reviewed_at = now(), review_note = $3 WHERE id = $1`, [id, actor.userId, note]);
       await writeAudit(tx, { ...actor, actorUserId: actor.userId, action: 'cash.reconciliation.dismiss', entityType: 'cash_reconciliation', entityId: id, newValues: { reason: note } });
+      await recordVarianceEvent(tx, {
+        businessId: actor.businessId, outletId: r.rows[0].outlet_id, reconciliationId: id, eventType: 'DISMISSED', cashierUserId: r.rows[0].cashier_user_id,
+        actorUserId: actor.userId, amount: Number(r.rows[0].total_variance), note,
+      });
     });
     return this.detail(actor.businessId, id);
   }

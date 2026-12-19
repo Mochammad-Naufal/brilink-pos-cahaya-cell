@@ -248,6 +248,13 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       const j = await pool.query(`SELECT count(*) n, sum(total_amount) t FROM journal_entries WHERE source_type = 'CASH_RECONCILIATION' AND source_id = $1`, [sent.body.id]);
       expect(Number(j.rows[0].n)).toBe(1);
       expect(Number(j.rows[0].t)).toBe(60_000);
+      // Riwayat Selisih: muncul (oleh kasir berizin) lalu disetujui Owner; keduanya terkait kasir itu
+      const ev = (await pool.query(`SELECT event_type, amount::int AS amount, cashier_user_id, note, journal_id FROM variance_events WHERE reconciliation_id = $1 ORDER BY occurred_at, created_at`, [sent.body.id])).rows;
+      expect(ev.map((e) => e.event_type)).toEqual(['DETECTED', 'APPROVED']);
+      expect(ev.every((e) => e.amount === -40_000 && e.cashier_user_id === c.id)).toBe(true);
+      expect(ev[0].note).toBe('Dihitung ulang dua kali');
+      expect(ev[1]).toMatchObject({ note: 'Sesuai catatan setoran' });
+      expect(ev[1].journal_id).not.toBeNull();
       expect(await checkIntegrity(pool)).toEqual([]);
     });
 
@@ -303,6 +310,10 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       expect((await post(`/cash/reconciliations/${res.id}/dismiss`, {})).body.code).toBe('NOTE_REQUIRED');
       const dismissed = (await post(`/cash/reconciliations/${res.id}/dismiss`, { note: 'Hitungan pertama keliru, dihitung ulang' }).expect(200)).body;
       expect(dismissed).toMatchObject({ status: 'DISMISSED', reviewNote: 'Hitungan pertama keliru, dihitung ulang' });
+      const dev = (await pool.query(`SELECT event_type, cashier_user_id, note, journal_id FROM variance_events WHERE reconciliation_id = $1 ORDER BY occurred_at, created_at`, [res.id])).rows;
+      expect(dev.map((e) => e.event_type)).toEqual(['DETECTED', 'DISMISSED']); // pencocokan Owner sendiri: tanpa kasir terkait
+      expect(dev.every((e) => e.cashier_user_id === null && e.journal_id === null)).toBe(true);
+      expect(dev[1].note).toBe('Hitungan pertama keliru, dihitung ulang');
       for (const [id, b] of before) expect(await bal(id)).toBe(b);
       expect((await pool.query(`SELECT count(*) n FROM journal_entries WHERE source_id = $1`, [res.id])).rows[0].n).toBe('0');
     });

@@ -208,13 +208,30 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
 
     // Selesai: hilang dari daftar. Pembukuan tidak berubah oleh peninjauan.
     const drawerBefore = Number((await pool.query(`SELECT current_balance FROM operational_accounts WHERE id = $1`, [c.drawerId])).rows[0].current_balance);
-    await request(http()).patch(`/api/v1/owner/shifts/${shift.id}/review`).set(as(owner)).send({ status: 'RESOLVED' }).expect(200);
+    // Selesai wajib menyebut hasilnya; "bukan kesalahan kasir" wajib beralasan
+    await request(http()).patch(`/api/v1/owner/shifts/${shift.id}/review`).set(as(owner)).send({ status: 'RESOLVED' }).expect(400);
+    await request(http()).patch(`/api/v1/owner/shifts/${shift.id}/review`).set(as(owner)).send({ status: 'REVIEWED', outcome: 'CASHIER_FAULT' }).expect(400);
+    await request(http()).patch(`/api/v1/owner/shifts/${shift.id}/review`).set(as(owner)).send({ status: 'RESOLVED', outcome: 'NOT_CASHIER_FAULT' }).expect(400);
+    await request(http()).patch(`/api/v1/owner/shifts/${shift.id}/review`).set(as(owner)).send({ status: 'RESOLVED', outcome: 'CASHIER_FAULT', note: 'Kasir mengakui salah kembalian' }).expect(200);
     const att3 = (await get('attention').expect(200)).body;
     expect(att3.actionItems.some((a: { id: string }) => a.id === `var-${shift.id}`)).toBe(false);
     expect(Number((await pool.query(`SELECT current_balance FROM operational_accounts WHERE id = $1`, [c.drawerId])).rows[0].current_balance)).toBe(drawerBefore);
 
     const audits = (await pool.query(`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'shift.review' AND entity_id = $1`, [shift.id])).rows[0].n;
     expect(audits).toBe(2);
+
+    // Riwayat Selisih: muncul -> dipantau -> dikonfirmasi sebagai selisih kasir, urut dan tidak saling menimpa
+    const events = (await pool.query(`SELECT event_type, amount::int AS amount, note, actor_user_id, cashier_user_id, journal_id FROM variance_events WHERE shift_id = $1 ORDER BY occurred_at, created_at`, [shift.id])).rows;
+    expect(events.map((e) => e.event_type)).toEqual(['DETECTED', 'MONITORING', 'CONFIRMED_CASHIER']);
+    expect(events.every((e) => e.amount === -20_000 && e.cashier_user_id === c.id)).toBe(true);
+    expect(events[0]).toMatchObject({ actor_user_id: c.id, note: expect.stringContaining('uang kembalian belum ketemu') });
+    expect(events[0].journal_id).not.toBeNull();
+    expect(events[1].note).toBe('Cek CCTV');
+    expect(events[2].note).toBe('Kasir mengakui salah kembalian');
+    // Sudah selesai = final: tidak bisa diubah lagi, dan riwayat hanya bisa ditambah
+    await request(http()).patch(`/api/v1/owner/shifts/${shift.id}/review`).set(as(owner)).send({ status: 'REVIEWED' }).expect(409);
+    await expect(pool.query(`UPDATE variance_events SET amount = 0 WHERE shift_id = $1`, [shift.id])).rejects.toThrow(/append-only/);
+    await expect(pool.query(`DELETE FROM variance_events WHERE shift_id = $1`, [shift.id])).rejects.toThrow(/append-only/);
 
     await request(http()).patch(`/api/v1/owner/shifts/${randomUUID()}/review`).set(as(owner)).send({ status: 'REVIEWED' }).expect(404);
     await request(http()).patch(`/api/v1/owner/shifts/${shift.id}/review`).set(as(owner)).send({ status: 'APPROVED' }).expect(400);

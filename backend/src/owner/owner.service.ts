@@ -4,6 +4,7 @@ import { parsePhotoDataUrl } from '../common/photo.js';
 import { writeAudit } from '../common/audit.js';
 import { OUTLET_TIME_ZONE } from '../common/ledger.js';
 import { sweepOverdueShifts } from '../common/shift-sweep.js';
+import { recordVarianceEvent } from '../common/variance-events.js';
 import { DatabaseService } from '../database/database.service.js';
 import type { Actor } from '../settings/services.service.js';
 import { type DateRange, addDays, dayName, fmtDate, fmtDateTimeShort, fmtTime, inRangeSql, isoDate, previousRange, resolveRange, shortDay } from './owner.dates.js';
@@ -431,26 +432,40 @@ export class OwnerService {
     return { attentionItems, actionItems, monitoringItems };
   }
 
-  /** Owner menandai selisih shift sudah ditinjau (tetap dipantau) atau selesai. Tanpa persetujuan: pembukuan tidak berubah. */
+  /**
+   * Owner menandai selisih shift: ditinjau (tetap dipantau) atau selesai dengan hasil (selisih kasir / bukan kesalahan kasir).
+   * Pembukuan tidak berubah (selisih sudah dibukukan saat shift ditutup). Setiap keputusan menambah satu baris Riwayat Selisih.
+   * Keputusan "selesai" bersifat final.
+   */
   async reviewShift(actor: Actor, shiftId: string, dto: ReviewShiftDto) {
     assertUuid(shiftId, 'Shift tidak valid.');
     await this.db.transaction(async (tx) => {
-      const { rows } = await tx.query<{ status: string; has_variance: boolean; owner_review_status: string }>(
-        `SELECT status, has_variance, owner_review_status FROM shifts WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+      const { rows } = await tx.query<{ status: string; has_variance: boolean; close_type: string; owner_review_status: string; outlet_id: string; cashier_user_id: string; total_variance: string | null }>(
+        `SELECT s.status, s.has_variance, s.close_type, s.owner_review_status, s.outlet_id, s.cashier_user_id,
+                (SELECT sum(c.variance) FROM shift_account_closings c WHERE c.shift_id = s.id) total_variance
+           FROM shifts s WHERE s.id = $1 AND s.business_id = $2 FOR UPDATE OF s`,
         [shiftId, actor.businessId],
       );
       if (!rows[0]) throw appError(404, 'SHIFT_NOT_FOUND', 'Shift tidak ditemukan.');
       if (rows[0].status !== 'CLOSED') throw appError(409, 'SHIFT_NOT_CLOSED', 'Shift yang masih berjalan belum bisa ditinjau.');
+      if (!rows[0].has_variance && rows[0].close_type !== 'AUTO') throw appError(409, 'NO_VARIANCE', 'Shift ini tidak memiliki selisih yang perlu ditinjau.');
+      if (rows[0].owner_review_status === 'RESOLVED') throw appError(409, 'ALREADY_RESOLVED', 'Selisih ini sudah diselesaikan dan tidak bisa diubah.');
       await tx.query(
         `UPDATE shifts SET owner_review_status = $3::"OwnerReviewStatus", reviewed_by_user_id = $4, reviewed_at = now(), owner_review_note = $5, updated_at = now()
           WHERE id = $1 AND business_id = $2`,
         [shiftId, actor.businessId, dto.status, actor.userId, dto.note?.trim() || null],
       );
+      const eventType = dto.status === 'REVIEWED' ? 'MONITORING' : dto.outcome === 'CASHIER_FAULT' ? 'CONFIRMED_CASHIER' : 'NOT_CASHIER_FAULT';
+      await recordVarianceEvent(tx, {
+        businessId: actor.businessId, outletId: rows[0].outlet_id, shiftId, eventType, cashierUserId: rows[0].cashier_user_id,
+        actorUserId: actor.userId, amount: n(rows[0].total_variance), note: dto.note,
+      });
       await writeAudit(tx, {
         ...actor, actorUserId: actor.userId, action: 'shift.review', entityType: 'shift', entityId: shiftId,
-        oldValues: { ownerReviewStatus: rows[0].owner_review_status }, newValues: { ownerReviewStatus: dto.status, note: dto.note?.trim() || null },
+        oldValues: { ownerReviewStatus: rows[0].owner_review_status },
+        newValues: { ownerReviewStatus: dto.status, outcome: dto.outcome ?? null, note: dto.note?.trim() || null },
       });
     });
-    return { id: shiftId, ownerReviewStatus: dto.status };
+    return { id: shiftId, ownerReviewStatus: dto.status, outcome: dto.outcome ?? null };
   }
 }

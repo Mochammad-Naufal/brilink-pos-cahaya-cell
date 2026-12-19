@@ -3,6 +3,7 @@ import { appError, isUniqueViolation } from '../common/app-error.js';
 import { writeAudit } from '../common/audit.js';
 import { postJournal, systemCoaId, type JournalLine } from '../common/ledger.js';
 import { sweepOverdueShifts } from '../common/shift-sweep.js';
+import { describeVariance, recordVarianceEvent } from '../common/variance-events.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
 import { AUTO_CLOSE_AFTER_HOURS } from '../schedule/schedule.constants.js';
 import { ScheduleService } from '../schedule/schedule.service.js';
@@ -227,6 +228,15 @@ export class ShiftsService {
         );
       }
       await tx.query(`UPDATE shifts SET status = 'CLOSED', closed_at = now(), has_variance = $2, updated_at = now() WHERE id = $1`, [shift.id, withVariance.length > 0]);
+      if (withVariance.length > 0) {
+        // Riwayat Selisih: kejadian "muncul" ditulis dalam transaksi yang sama dengan penutupan shift.
+        await recordVarianceEvent(tx, {
+          businessId: actor.businessId, outletId: shift.outlet_id, shiftId: shift.id, eventType: 'DETECTED',
+          cashierUserId: actor.userId, actorUserId: actor.userId, amount: withVariance.reduce((a, r) => a + r.variance, 0),
+          detail: describeVariance(withVariance.map((r) => ({ name: r.name, variance: r.variance }))),
+          note: withVariance.map((r) => `${r.name}: ${r.note}`).join('; '), journalId,
+        });
+      }
       await writeAudit(tx, {
         ...actor, actorUserId: actor.userId, action: 'shift.close', entityType: 'shift', entityId: shift.id,
         newValues: { hasVariance: withVariance.length > 0, accounts: results.map((r) => ({ name: r.name, expected: r.expectedBalance, actual: r.actual, variance: r.variance })) },

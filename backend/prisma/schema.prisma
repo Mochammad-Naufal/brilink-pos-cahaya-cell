@@ -162,6 +162,7 @@ model Business {
   financeEntries     FinanceEntry[]
   cashPermits        CashReconciliationPermit[]
   cashReconciliations CashReconciliation[]
+  varianceEvents VarianceEvent[]
 }
 
 model Outlet {
@@ -193,6 +194,7 @@ model Outlet {
   @@map("outlets")
   financeEntries FinanceEntry[]
   cashReconciliations CashReconciliation[]
+  varianceEvents VarianceEvent[]
 }
 
 // ───────────────────────── Pengguna & sesi ─────────────────────────
@@ -250,6 +252,8 @@ model User {
   cashPermitsGranted  CashReconciliationPermit[] @relation("PermitGrantor")
   cashReconPerformed  CashReconciliation[]       @relation("ReconPerformer")
   cashReconReviewed   CashReconciliation[]       @relation("ReconReviewer")
+  varianceAsCashier VarianceEvent[] @relation("VarianceCashier")
+  varianceAsActor   VarianceEvent[] @relation("VarianceActor")
 }
 
 model UserSession {
@@ -376,6 +380,7 @@ model JournalEntry {
   @@map("journal_entries")
   commissionSettlements CommissionSettlement[]
   cashReconAdjustments CashReconciliation[] @relation("ReconAdjustmentJournal")
+  varianceEvents VarianceEvent[]
 }
 
 /// Buku besar: hanya boleh ditambah (append-only), dijaga trigger di SQL migrasi.
@@ -500,6 +505,7 @@ model Shift {
   @@index([businessId, outletId, openedAt])
   @@index([cashierUserId, status])
   @@map("shifts")
+  varianceEvents VarianceEvent[]
 }
 
 /// Hitungan saldo per rekening/kas saat shift ditutup. Selisih dibukukan lewat jurnal penyesuaian (OD-SHIFT-02).
@@ -929,6 +935,7 @@ model CashReconciliation {
   @@unique([businessId, idempotencyKey])
   @@index([businessId, countedAt])
   @@map("cash_reconciliations")
+  varianceEvents VarianceEvent[]
 }
 
 /// Rincian per kas pada satu pencocokan. counted=false berarti memakai saldo buku (tidak dihitung fisik).
@@ -948,4 +955,38 @@ model CashReconciliationLine {
 
   @@unique([reconciliationId, operationalAccountId])
   @@map("cash_reconciliation_lines")
+}
+
+/// Riwayat selisih: satu baris per kejadian (muncul, ditinjau, dikonfirmasi, disetujui, dst). Hanya bisa ditambah (trigger).
+model VarianceEvent {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId       String   @map("business_id") @db.Uuid
+  outletId         String   @map("outlet_id") @db.Uuid
+  /// SHIFT atau RECONCILIATION.
+  source           String
+  shiftId          String?  @map("shift_id") @db.Uuid
+  reconciliationId String?  @map("reconciliation_id") @db.Uuid
+  /// SHIFT: DETECTED, MONITORING, CONFIRMED_CASHIER, NOT_CASHIER_FAULT, RESOLVED_LEGACY. RECONCILIATION: DETECTED, APPROVED, DISMISSED.
+  eventType        String   @map("event_type")
+  cashierUserId    String?  @map("cashier_user_id") @db.Uuid
+  actorUserId      String?  @map("actor_user_id") @db.Uuid
+  /// Total selisih bertanda (negatif = kurang).
+  amount           BigInt   @default(0)
+  detail           String?
+  note             String?
+  journalId        String?  @map("journal_id") @db.Uuid
+  occurredAt       DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  business       Business            @relation(fields: [businessId], references: [id])
+  outlet         Outlet              @relation(fields: [outletId], references: [id])
+  shift          Shift?              @relation(fields: [shiftId], references: [id])
+  reconciliation CashReconciliation? @relation(fields: [reconciliationId], references: [id])
+  cashier        User?               @relation("VarianceCashier", fields: [cashierUserId], references: [id])
+  actor          User?               @relation("VarianceActor", fields: [actorUserId], references: [id])
+  journal        JournalEntry?       @relation(fields: [journalId], references: [id])
+
+  @@index([businessId, occurredAt])
+  @@index([cashierUserId, occurredAt])
+  @@map("variance_events")
 }

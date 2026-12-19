@@ -376,6 +376,9 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
       expect((await pool.query(`SELECT count(*)::int n FROM journal_entries`)).rows[0].n).toBe(journalsBefore);
       expect((await pool.query(`SELECT count(*)::int n FROM shift_account_closings WHERE shift_id = $1`, [row.id])).rows[0].n).toBe(0);
       expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action = 'shift.auto_close' AND entity_id = $1`, [row.id])).rows[0].n).toBe(1);
+      // Riwayat Selisih mencatat kejadian "muncul" tanpa pelaku (sistem) dan tanpa nominal
+      const ev = (await pool.query(`SELECT event_type, amount::int AS amount, actor_user_id, cashier_user_id FROM variance_events WHERE shift_id = $1`, [row.id])).rows;
+      expect(ev).toEqual([{ event_type: 'DETECTED', amount: 0, actor_user_id: null, cashier_user_id: c.id }]);
       // transaksi sesudahnya ditolak dengan pesan khusus
       const t = await c.trx({ serviceId: randomUUID(), principalAccountId: randomUUID(), principalAmount: 1000 }).expect(409);
       expect(t.body.code).toBe('SHIFT_AUTO_CLOSED');
@@ -413,7 +416,7 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
       await pool.query(`UPDATE shifts SET opened_at = opened_at - interval '5 days' WHERE id = $1`, [row.id]);
       const shifts = (await ownerGet(`shifts?period=custom&from=${jakartaDate(-8)}&to=${jakartaDate(-4)}`).expect(200)).body as Array<{ id: string; closeType: string; reconciliationStatus: string }>;
       expect(shifts.find((s) => s.id === row.id)).toMatchObject({ closeType: 'AUTO', reconciliationStatus: 'pending' });
-      await request(http()).patch(`/api/v1/owner/shifts/${row.id}/review`).set(as(owner)).send({ status: 'RESOLVED', note: 'Kas sudah dihitung' }).expect(200);
+      await request(http()).patch(`/api/v1/owner/shifts/${row.id}/review`).set(as(owner)).send({ status: 'RESOLVED', outcome: 'CASHIER_FAULT', note: 'Kas sudah dihitung' }).expect(200);
       const after = (await ownerGet('attention').expect(200)).body;
       expect(after.actionItems.some((a: { id: string }) => a.id === `var-${row.id}`)).toBe(false);
     });
