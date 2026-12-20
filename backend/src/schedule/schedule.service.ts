@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { appError, assertUuid, isUniqueViolation } from '../common/app-error.js';
 import { writeAudit } from '../common/audit.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
+import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { fmtDateTimeShort } from '../owner/owner.dates.js';
 import type { Actor } from '../settings/services.service.js';
 import { EARLY_TOLERANCE_MINUTES } from './schedule.constants.js';
@@ -48,7 +49,10 @@ export type OpenWindow =
 
 @Injectable()
 export class ScheduleService {
-  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly db: DatabaseService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   /** MVP: satu gerai. Template dan penugasan melekat pada gerai pertama yang aktif. */
   private async outletOf(db: Queryable, businessId: string): Promise<string> {
@@ -457,6 +461,45 @@ export class ScheduleService {
    * `lock` mengunci baris penugasan yang dipilih saat dipakai membuka shift.
    */
   async resolveWindow(db: Queryable, userId: string, lock = false): Promise<OpenWindow> {
+    const window = await this.resolveScheduledWindow(db, userId, lock);
+    if (window.allowed || this.config.SCHEDULE_ENFORCED) return window;
+    return this.relaxedWindow(db, userId, lock, window);
+  }
+
+  /**
+   * Mode longgar (SCHEDULE_ENFORCED=false, hanya sementara): kasir tanpa jadwal aktif boleh absen dan buka shift.
+   * Saat membuka shift dibuatkan jadwal dadakan sampai 8 jam (dipotong bila ada jadwal lain yang segera mulai),
+   * karena absensi selalu terikat pada satu jadwal. Keterlambatan 0 menit. Bila waktunya sudah dipakai jadwal lain
+   * (mis. shift pada jadwal itu sudah ditutup), penolakan semula tetap berlaku.
+   */
+  private async relaxedWindow(db: Queryable, userId: string, lock: boolean, denied: Extract<OpenWindow, { allowed: false }>): Promise<OpenWindow> {
+    const { rows } = await db.query<{ business_id: string; outlet_id: string | null; now: Date; busy: boolean; next_start: Date | null }>(
+      `SELECT u.business_id, u.outlet_id, now() AS now,
+              EXISTS (SELECT 1 FROM shift_assignments a WHERE a.cashier_user_id = u.id AND a.cancelled_at IS NULL AND a.start_at <= now() AND now() < a.end_at) AS busy,
+              (SELECT min(a.start_at) FROM shift_assignments a WHERE a.cashier_user_id = u.id AND a.cancelled_at IS NULL AND a.start_at > now()) AS next_start
+         FROM users u WHERE u.id = $1`,
+      [userId],
+    );
+    const u = rows[0];
+    if (!u || !u.outlet_id || u.busy) return denied;
+    const endAt = new Date(Math.min(u.now.getTime() + 8 * 3_600_000, u.next_start ? u.next_start.getTime() : Infinity));
+    if (endAt.getTime() - u.now.getTime() < 60_000) return denied;
+    if (!lock) return { allowed: true, assignment: { id: 'longgar', name: 'Tanpa jadwal', startAt: u.now, endAt, lateMinutes: 0 } };
+    const ins = await db.query<{ id: string; start_at: Date; end_at: Date }>(
+      `INSERT INTO shift_assignments (business_id, outlet_id, cashier_user_id, name, work_date, start_at, end_at, source, note, created_by_user_id)
+       SELECT $1, $2, $3, 'Izin dadakan', (now() AT TIME ZONE o.timezone)::date, now(), $4, 'AD_HOC', $5, $3
+         FROM outlets o WHERE o.id = $2
+       RETURNING id, start_at, end_at`,
+      [u.business_id, u.outlet_id, userId, endAt, 'Jadwal dilonggarkan sementara (SCHEDULE_ENFORCED=false)'],
+    );
+    await writeAudit(db, {
+      businessId: u.business_id, actorUserId: userId, action: 'schedule.relaxed', entityType: 'shift_assignment', entityId: ins.rows[0].id,
+      newValues: { reason: 'SCHEDULE_ENFORCED=false', deniedCode: denied.code, endAt },
+    });
+    return { allowed: true, assignment: { id: ins.rows[0].id, name: 'Izin dadakan', startAt: ins.rows[0].start_at, endAt: ins.rows[0].end_at, lateMinutes: 0 } };
+  }
+
+  private async resolveScheduledWindow(db: Queryable, userId: string, lock: boolean): Promise<OpenWindow> {
     const { rows } = await db.query<{ id: string; name: string; start_at: Date; end_at: Date; used: boolean; now: Date }>(
       `SELECT a.id, a.name, a.start_at, a.end_at, now() AS now,
               EXISTS (SELECT 1 FROM shifts s WHERE s.assignment_id = a.id) AS used

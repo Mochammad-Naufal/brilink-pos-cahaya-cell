@@ -21,6 +21,11 @@ const configSchema = z.object({
   LOGIN_LOCK_SECONDS: z.coerce.number().int().positive().default(15 * 60),
   /** Biaya bcrypt. 12 = aman untuk produksi; tes boleh menurunkannya. */
   BCRYPT_COST: z.coerce.number().int().min(4).max(15).default(12),
+  /**
+   * Aturan "kasir hanya boleh absen dan buka shift sesuai jadwal". Isi `false` hanya sementara (masa uji):
+   * kasir tanpa jadwal aktif otomatis diberi jadwal dadakan 8 jam. Bawaan: true (aturan berlaku).
+   */
+  SCHEDULE_ENFORCED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
 });
 
 export type AppConfig = z.infer<typeof configSchema> & { COOKIE_SECURE: boolean };
