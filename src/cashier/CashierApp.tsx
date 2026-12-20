@@ -75,6 +75,12 @@ export function CashierApp() {
   const [tab, setTab] = useState<Tab>('catat');
   const [stamp, setStamp] = useState(0);
   const opts = useLoad(() => cashierApi.options(), stamp);
+  const flow = useLoad(() => cashierApi.accountsFlow(), stamp * 2 + (state.data?.shift ? 1 : 0));
+  const [flowPick, setFlowPick] = useState<string | null>(() => { try { return sessionStorage.getItem('kasir.rekening'); } catch { return null; } });
+  const pickFlowAccount = useCallback((id: string) => {
+    setFlowPick(id);
+    try { sessionStorage.setItem('kasir.rekening', id); } catch { /* penyimpanan boleh gagal; pilihan tetap berlaku selama halaman terbuka */ }
+  }, []);
   const [picked, setPicked] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
   const [saved, setSaved] = useState<{ tx: TransactionView; warnings: string[] } | null>(null);
@@ -93,7 +99,7 @@ export function CashierApp() {
   }, [saved]);
 
   const onSaved = (tx: TransactionView, warnings: string[]) => { setSaved({ tx, warnings }); setSheet(false); refresh(); };
-  const form = service && opts.data ? <TransactionForm key={service.id} options={opts.data} serviceId={service.id} onSaved={onSaved} /> : null;
+  const form = service && opts.data ? <TransactionForm key={service.id} options={opts.data} serviceId={service.id} onSaved={onSaved} onAccountPick={pickFlowAccount} /> : null;
   const showPill = tab === 'catat' && !!s?.shift && !wide && !!service && !sheet;
 
   return (
@@ -115,7 +121,7 @@ export function CashierApp() {
         {s && tab === 'catat' && (
           <>
             <ReconcileCard refreshKey={stamp} />
-            <div className="mx-auto max-w-3xl lg:max-w-none"><SummaryCards state={s} /></div>
+            <div className="mx-auto max-w-3xl lg:max-w-none"><SummaryCards state={s} accounts={s.shift ? flow.data?.accounts ?? null : null} accountId={flowPick} onPickAccount={pickFlowAccount} /></div>
             {saved && (
               <div role="status" className="fx-fade mx-auto flex max-w-3xl items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 lg:max-w-none">
                 <div>

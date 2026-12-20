@@ -67,6 +67,36 @@ export class ShiftsService {
     return rows[0];
   }
 
+  /**
+   * Saldo rekening bank dan digital gerai sejak shift ini dibuka, untuk kartu "Saldo rekening" di layar kasir.
+   * Masuk dan keluar mencakup semua pergerakan rekening itu (rekening dipakai bersama, jadi termasuk kasir lain dan Owner),
+   * kecuali jurnal yang dibatalkan beserta pembaliknya. Saldo awal = sisa saldo dikurangi (masuk - keluar), sehingga
+   * awal + masuk - keluar = sisa selalu berlaku. Hanya baca.
+   */
+  async accountsFlow(actor: Actor) {
+    const shift = await this.openShiftOf(this.db, actor.userId);
+    if (!shift) return { shiftOpenedAt: null as Date | null, accounts: [] as never[] };
+    const { rows } = await this.db.query<{ id: string; name: string; institution_name: string | null; category: string; balance: string; inflow: string; outflow: string }>(
+      `SELECT a.id, a.name, a.institution_name, a.category, a.current_balance AS balance,
+              COALESCE(sum(l.amount) FILTER (WHERE l.side = 'DEBIT'), 0) AS inflow,
+              COALESCE(sum(l.amount) FILTER (WHERE l.side = 'CREDIT'), 0) AS outflow
+         FROM operational_accounts a
+         LEFT JOIN ledger_entries l ON l.operational_account_id = a.id AND l.occurred_at >= $2::timestamptz
+              AND EXISTS (SELECT 1 FROM journal_entries j WHERE j.id = l.journal_entry_id AND j.kind <> 'REVERSAL'
+                            AND NOT EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.reverses_journal_id = j.id))
+        WHERE a.business_id = $1 AND a.is_active AND a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')
+        GROUP BY a.id ORDER BY a.name`,
+      [actor.businessId, shift.opened_at],
+    );
+    return {
+      shiftOpenedAt: shift.opened_at,
+      accounts: rows.map((r) => {
+        const inflow = Number(r.inflow), outflow = Number(r.outflow), balance = Number(r.balance);
+        return { id: r.id, name: r.name, institutionName: r.institution_name, opening: balance - (inflow - outflow), in: inflow, out: outflow, balance };
+      }),
+    };
+  }
+
   /** Keadaan shift saat ini untuk layar kasir: shift terbuka (bila ada), kas laci, dan ringkasan transaksi shift. */
   async current(userId: string) {
     await sweepOverdueShifts(this.db, userId);

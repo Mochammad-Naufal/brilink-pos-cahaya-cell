@@ -9,8 +9,10 @@ const newKey = () => crypto.randomUUID();
  * Form catat transaksi. Bila `serviceId` diberikan, layanan dipilih dari luar (daftar layanan di layar kasir)
  * dan pilihan layanan di dalam form disembunyikan.
  */
-export function TransactionForm({ options, serviceId: forcedService, onSaved }: {
+export function TransactionForm({ options, serviceId: forcedService, onSaved, onAccountPick }: {
   options: CashierOptions; serviceId?: string; onSaved: (tx: TransactionView, warnings: string[]) => void;
+  /** Dipanggil saat kasir memilih rekening pokok, agar kartu Saldo rekening ikut menampilkan rekening itu. */
+  onAccountPick?: (accountId: string) => void;
 }) {
   const [ownService, setServiceId] = useState(options.services[0]?.id ?? '');
   const serviceId = forcedService ?? ownService;
@@ -128,7 +130,7 @@ export function TransactionForm({ options, serviceId: forcedService, onSaved }: 
         </div>
 
         {!self && <Field label="Rekening pokok" hint={cashGoesOut ? 'Rekening yang menerima uang dari pelanggan.' : 'Rekening yang dipakai untuk mengirim/membayar.'}>
-          <select className={inputCls} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+          <select className={inputCls} value={accountId} onChange={(e) => { setAccountId(e.target.value); if (e.target.value) onAccountPick?.(e.target.value); }}>
             <option value="">Pilih rekening…</option>
             {options.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>

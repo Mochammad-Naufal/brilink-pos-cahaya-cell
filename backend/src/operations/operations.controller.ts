@@ -57,6 +57,11 @@ export class OperationsController {
     return this.shifts.close(actorOf(req), body);
   }
 
+  @Get('accounts-flow')
+  accountsFlow(@Req() req: Request) {
+    return this.shifts.accountsFlow(actorOf(req));
+  }
+
   @Get('options')
   options(@Req() req: Request) {
     return this.transactions.options(actorOf(req));

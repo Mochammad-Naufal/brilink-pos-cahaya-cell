@@ -116,6 +116,52 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
     });
   });
 
+  // ───────────── Saldo rekening di layar kasir ─────────────
+  describe('saldo rekening sejak shift dibuka', () => {
+    it('tanpa shift kosong; saldo awal + masuk - keluar = sisa; kejadian sebelum shift tidak dihitung; wajib kasir', async () => {
+      const c = await newCashier(1_000_000);
+      const bank = await newBank(5_000_000);
+      const flow = async () => (await request(http()).get('/api/v1/cashier/accounts-flow').set(as(c.token)).expect(200)).body;
+      type Flow = { id: string; opening: number; in: number; out: number; balance: number };
+      const row = async () => ((await flow()).accounts as Flow[]).find((a) => a.id === bank) as Flow;
+
+      expect(await flow()).toMatchObject({ shiftOpenedAt: null, accounts: [] });
+      await c.open().expect(201);
+      expect(await row()).toMatchObject({ opening: 5_000_000, in: 0, out: 0, balance: 5_000_000 });
+
+      await c.trx(transfer(bank, { principalAmount: 100_000 })).expect(201); // rekening keluar 100.000
+      await c.trx(tarik(bank, { principalAmount: 300_000 })).expect(201); // rekening masuk 300.000 (+fee bila ikut rekening)
+      const r = await row();
+      expect(r.opening).toBe(5_000_000);
+      expect(r.out).toBe(100_000);
+      expect(r.in).toBeGreaterThanOrEqual(300_000);
+      expect(r.opening + r.in - r.out).toBe(r.balance);
+      expect(r.balance).toBe(5_000_000 - 100_000 + r.in);
+
+      const cats = (await request(http()).get('/api/v1/finance/categories').set(as(owner)).expect(200)).body as { id: string; kind: string }[];
+      const income = cats.find((x) => x.kind === 'INCOME')!.id;
+      const fin = (amount: number) => request(http()).post('/api/v1/finance/entries').set(as(owner)).send({ kind: 'INCOME', categoryId: income, accountId: bank, amount });
+      const settled = await row();
+
+      // pencatatan yang dibatalkan beserta pembaliknya tidak dihitung
+      const voided = (await fin(70_000).expect(201)).body.id as string;
+      await request(http()).post(`/api/v1/finance/entries/${voided}/reverse`).set(as(owner)).send({ reason: 'Salah catat' }).expect(200);
+      const afterVoid = await row();
+      expect(afterVoid).toMatchObject({ opening: settled.opening, in: settled.in, out: settled.out, balance: settled.balance });
+      expect(afterVoid.opening + afterVoid.in - afterVoid.out).toBe(afterVoid.balance);
+
+      // pemakaian oleh pihak lain (Owner mencatat pemasukan) ikut sebagai masuk karena rekening dipakai bersama
+      await fin(50_000).expect(201);
+      const shared = await row();
+      expect(shared.in - settled.in).toBe(50_000);
+      expect(shared.opening).toBe(5_000_000);
+      expect(shared.opening + shared.in - shared.out).toBe(shared.balance);
+
+      await request(http()).get('/api/v1/cashier/accounts-flow').set(as(owner)).expect(403);
+      await request(http()).get('/api/v1/cashier/accounts-flow').expect(401);
+    });
+  });
+
   // ───────────── Fee dalam, komisi BRI, fee luar ─────────────
   describe('fee dalam, komisi BRI, dan fee luar', () => {
     const pending = async () => (await request(http()).get('/api/v1/settings/commission').set(as(owner)).expect(200)).body.pending as number;
