@@ -171,6 +171,7 @@ export default function App() {
   const openVarianceReview = (actionItemId: string) => {
     const found = actionItems.find((a) => a.id === actionItemId);
     if (found) setReviewingVariance(found);
+    else handleOwnerNavigate('reports', { targetTab: 'shifts' }); // sudah diputuskan atau belum termuat: arahkan ke Laporan Kas
   };
 
   const [navigationContext, setNavigationContext] = useState<Record<string, string | number | boolean> | null>(null);
