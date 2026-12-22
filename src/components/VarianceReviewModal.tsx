@@ -1,17 +1,36 @@
 import React, { useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Clock, ReceiptText, X } from 'lucide-react';
 import type { OwnerActionItem, VarianceHistoryEntry } from '../types/dashboard';
 import type { ReviewDecision } from '../owner/ownerApi';
 import { formatIDR } from '../utils/format';
+import { VarianceFollowUp } from './VarianceFollowUp';
 
-const EVENT_LABEL: Record<string, string> = {
+export const EVENT_LABEL: Record<string, string> = {
   DETECTED: 'Selisih muncul',
   MONITORING: 'Ditinjau, tetap dipantau',
   CONFIRMED_CASHIER: 'Dikonfirmasi sebagai selisih kasir',
   NOT_CASHIER_FAULT: 'Bukan kesalahan kasir',
+  RESOLVED_LEGACY: 'Diselesaikan (sebelum aturan keputusan baru)',
+  APPROVED: 'Disetujui, saldo disesuaikan',
+  DISMISSED: 'Tidak dibukukan',
+  RECOUNT_REQUESTED: 'Diminta hitung ulang',
+  RECOUNT_CANCELLED: 'Permintaan hitung ulang dibatalkan',
+  RECOUNT_MATCHED: 'Dihitung ulang, cocok dengan saldo',
+  RECOUNT_DIFFERENT: 'Dihitung ulang, berbeda dari saldo',
+  RECOUNT_APPLIED: 'Hasil hitung ulang dipakai, saldo disesuaikan',
+  RECOUNT_DISMISSED: 'Hasil hitung ulang tidak dipakai',
 };
 
+/** Teks rincian dari server memuat angka polos ("kurang 50000"); beri Rp dan titik ribuan. */
+const withThousands = (t: string) => t.replace(/\b(kurang|lebih) (\d+)/g, (_, w: string, d: string) => `${w} ${formatIDR(Number(d))}`);
+
+/** "kurang Rp 50.000" atau "lebih Rp 5.000". */
+export const varianceText = (v: number) => (v === 0 ? 'tidak ada selisih' : `${v < 0 ? 'kurang' : 'lebih'} ${formatIDR(Math.abs(v))}`);
+
 interface DecisionFormProps {
+  /** Diisi bila keputusan akhir belum boleh diambil (mis. hitung ulang belum selesai). */
+  finalBlocked?: string | null;
   /** true bila kasir lupa menutup shift (tidak ada hitungan kas fisik). */
   autoClose?: boolean;
   /** true bila selisih ditemukan saat buka shift, sehingga belum tentu terkait kasir yang membuka. */
@@ -21,7 +40,7 @@ interface DecisionFormProps {
 }
 
 /** Tiga keputusan Owner atas satu selisih shift. Dipakai di modal Tinjau dan di rincian Laporan Kas. */
-export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = false, opening = false, busy, onSubmit }) => {
+export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = false, opening = false, finalBlocked = null, busy, onSubmit }) => {
   const [note, setNote] = useState('');
   const noteId = useId();
   const trimmed = note.trim();
@@ -51,6 +70,7 @@ export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = 
           className="w-full text-xs p-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00529C]/30 focus:border-[#00529C] transition-all resize-none placeholder:text-slate-400"
         />
       </div>
+      {finalBlocked && <p className="text-[11px] font-semibold text-amber-800">{finalBlocked}</p>}
       <div className="flex flex-col sm:flex-row gap-2">
         <button
           type="button"
@@ -62,7 +82,7 @@ export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = 
         </button>
         <button
           type="button"
-          disabled={busy || !trimmed}
+          disabled={busy || !trimmed || !!finalBlocked}
           title={trimmed ? undefined : 'Isi catatan alasan lebih dulu'}
           onClick={() => submit({ status: 'RESOLVED', outcome: 'NOT_CASHIER_FAULT' })}
           className="px-4 py-2.5 rounded-xl border border-amber-300 text-amber-800 bg-amber-50 hover:bg-amber-100 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
@@ -71,7 +91,7 @@ export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = 
         </button>
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || !!finalBlocked}
           onClick={() => submit({ status: 'RESOLVED', outcome: 'CASHIER_FAULT' })}
           className="sm:ml-auto flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#001E36] hover:bg-[#002b4d] text-white font-bold text-xs shadow-md transition-all cursor-pointer disabled:opacity-50"
         >
@@ -83,14 +103,17 @@ export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = 
   );
 };
 
-const History: React.FC<{ entries: VarianceHistoryEntry[] }> = ({ entries }) => (
+/** Kejadian yang nominalnya perlu ditulis di riwayat. */
+const WITH_AMOUNT = new Set(['DETECTED', 'RECOUNT_DIFFERENT', 'RECOUNT_APPLIED', 'CONFIRMED_CASHIER']);
+
+export const History: React.FC<{ entries: VarianceHistoryEntry[] }> = ({ entries }) => (
   <ol className="space-y-2">
     {entries.map((h, i) => (
       <li key={i} className="flex items-start gap-2.5 text-[11px]">
         <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#00529C] shrink-0" aria-hidden="true" />
         <div className="min-w-0">
           <div className="font-bold text-slate-800">
-            {EVENT_LABEL[h.eventType] ?? h.eventType}
+            {EVENT_LABEL[h.eventType] ?? h.eventType}{h.amount && WITH_AMOUNT.has(h.eventType) ? `: ${varianceText(h.amount)}` : ''}
             <span className="font-medium text-slate-500"> · {h.occurredAt}{h.actorName ? ` · ${h.actorName}` : ' · sistem'}</span>
           </div>
           {h.note && <div className="text-slate-600 break-words">{h.note}</div>}
@@ -105,11 +128,14 @@ interface ModalProps {
   /** Mengembalikan true bila keputusan tersimpan, supaya modal ditutup. */
   onDecide: (shiftId: string, decision: ReviewDecision, phase?: 'OPENING' | 'CLOSING') => Promise<boolean>;
   onClose: () => void;
+  /** Dipanggil setelah hitung ulang diminta, dibatalkan, atau diputuskan, supaya data di belakang modal dimuat ulang. */
+  onChanged?: () => void;
 }
 
 /** Modal Tinjau selisih: data shift nyata dan keputusan Owner. Dibuka dari lonceng dan dari kartu Perlu Tindakan. */
-export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onClose }) => {
+export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onClose, onChanged }) => {
   const [busy, setBusy] = useState(false);
+  const [recountActive, setRecountActive] = useState(false);
   if (!item || !item.shiftId) return null;
   const auto = item.closeType === 'AUTO';
   const variance = item.variance ?? 0;
@@ -121,7 +147,8 @@ export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onCl
     if (ok) onClose();
   };
 
-  return (
+  // Dirender di <body> agar tidak terkurung lapisan induk yang sedang dianimasikan.
+  return createPortal(
     <div className="fixed inset-0 z-[70] bg-[#001E36]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4" onClick={onClose}>
       <div
         role="dialog"
@@ -189,7 +216,7 @@ export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onCl
             {item.varianceDetail && (
               <div className="p-2.5 bg-amber-50/70 rounded-xl border border-amber-200/60 text-[11px] text-amber-900 leading-relaxed flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <span><strong>Rincian per rekening:</strong> {item.varianceDetail}</span>
+                <span><strong>Rincian per rekening:</strong> {withThousands(item.varianceDetail)}</span>
               </div>
             )}
           </div>
@@ -201,6 +228,8 @@ export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onCl
             </p>
           </div>
 
+          <VarianceFollowUp key={item.id} shiftId={item.shiftId} phase={item.phase ?? 'CLOSING'} onActive={setRecountActive} onChanged={onChanged} />
+
           {item.history && item.history.length > 0 && (
             <div>
               <h4 className="text-xs font-bold text-[#001E36] mb-2">Riwayat selisih ini</h4>
@@ -208,7 +237,7 @@ export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onCl
             </div>
           )}
 
-          <VarianceDecisionForm autoClose={auto} opening={item.phase === 'OPENING'} busy={busy} onSubmit={(d) => void decide(d)} />
+          <VarianceDecisionForm autoClose={auto} opening={item.phase === 'OPENING'} busy={busy} finalBlocked={recountActive ? 'Keputusan akhir menunggu hitung ulang laci selesai.' : null} onSubmit={(d) => void decide(d)} />
         </div>
 
         <div className="p-3 bg-slate-50/90 border-t border-slate-100 flex justify-end shrink-0">
@@ -217,6 +246,7 @@ export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onCl
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

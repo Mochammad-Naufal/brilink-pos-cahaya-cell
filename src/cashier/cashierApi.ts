@@ -10,7 +10,8 @@ export interface ShiftState {
     /** Jadwal yang dipakai membuka shift; autoCloseAt = batas penutupan otomatis bila kasir lupa menutup. */
     assignment: { name: string; startAt: string; endAt: string; autoCloseAt: string } | null;
   } | null;
-  drawer: { id: string; name: string; balance: number };
+  /** balance null = disembunyikan karena Owner meminta hitung ulang. */
+  drawer: { id: string; name: string; balance: number | null };
   summary: { transactionCount: number; totalPrincipal: number; totalFee: number; specialFeeCount: number } | null;
   /** Shift sebelumnya ditutup otomatis oleh sistem (kasir lupa menutup) dan belum ada shift baru. */
   recentAutoClose: { shiftId: string; closedAt: string } | null;
@@ -40,7 +41,7 @@ export interface AccountsFlow { shiftOpenedAt: string | null; accounts: AccountF
 export interface CashierOptions {
   services: { id: string; name: string; fundFlow: FundFlow; feeFollowsPrincipalAccount: boolean; tiers: FeeTier[] }[];
   accounts: { id: string; name: string; category: string; institutionName: string | null }[];
-  cashSources: { source: 'OWN_DRAWER' | 'MAIN_CASH'; accountId: string; name: string; balance: number }[];
+  cashSources: { source: 'OWN_DRAWER' | 'MAIN_CASH'; accountId: string; name: string; balance: number | null }[];
 }
 export interface TransactionView {
   id: string; code: string; serviceName: string; principalAmount: number; actualFee: number; standardFee: number;
@@ -77,6 +78,9 @@ export interface CloseResult {
 export const cashierApi = {
   shift: () => apiJson<ShiftState>('/cashier/shift'),
   schedule: () => apiJson<MySchedule>('/cashier/schedule'),
+  recount: () => apiJson<{ request: { id: string; message: string | null; requestedAt: string } | null }>('/cashier/recount'),
+  submitRecount: (id: string, actualBalance: number, note?: string) =>
+    apiJson<{ sent: boolean }>(`/cashier/recount/${id}`, { method: 'POST', body: { actualBalance, ...(note ? { note } : {}) } }),
   accountsFlow: () => apiJson<AccountsFlow>('/cashier/accounts-flow'),
   calendar: (month: string) => apiJson<MyCalendar>(`/cashier/calendar?month=${month}`),
   attendance: (days = 30) => apiJson<MyAttendance>(`/cashier/attendance?days=${days}`),

@@ -197,7 +197,7 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
     expect(act).toMatchObject({ type: 'cash_variance', status: 'pending', variance: -20_000, systemCash: 1_105_000, actualCash: 1_085_000, cashierName: expect.stringContaining(c.username) });
     expect(att.attentionItems.some((a: { id: string }) => a.id === `att-var-${shift.id}`)).toBe(true);
     expect(act).toMatchObject({ shiftId: shift.id, varianceDetail: expect.stringContaining('kurang 20000'), cashierNote: expect.stringContaining('uang kembalian belum ketemu') });
-    expect(act.history).toEqual([{ eventType: 'DETECTED', occurredAt: expect.any(String), actorName: expect.stringContaining(c.username), note: expect.stringContaining('uang kembalian belum ketemu') }]);
+    expect(act.history).toEqual([{ eventType: 'DETECTED', occurredAt: expect.any(String), actorName: expect.stringContaining(c.username), note: expect.stringContaining('uang kembalian belum ketemu'), amount: act.variance }]);
 
     // Owner menandai "ditinjau": tetap dipantau (investigated), tidak lagi di lonceng
     await request(http()).patch(`/api/v1/owner/shifts/${shift.id}/review`).set(as(owner)).send({ status: 'REVIEWED', note: 'Cek CCTV' }).expect(200);

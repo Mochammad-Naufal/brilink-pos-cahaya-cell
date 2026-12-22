@@ -79,6 +79,7 @@ export class TransactionsService {
         ORDER BY category DESC`,
       [actor.businessId, actor.userId],
     );
+    const hideDrawer = await this.shifts.recountRequested(this.db, actor.userId);
     return {
       services: services.rows.map((s) => ({
         id: s.id, name: s.name, fundFlow: s.fund_flow, feeFollowsPrincipalAccount: s.fee_follows_principal_account,
@@ -86,7 +87,7 @@ export class TransactionsService {
       })),
       accounts: accounts.rows.map((a) => ({ id: a.id, name: a.name, category: a.category, institutionName: a.institution_name })),
       // Saldo laci sendiri dan Kas Induk boleh dilihat kasir (read-only); saldo rekening bank tidak ditampilkan.
-      cashSources: cash.rows.map((c) => ({ source: c.category === 'MAIN_CASH' ? 'MAIN_CASH' : 'OWN_DRAWER', accountId: c.id, name: c.name, balance: Number(c.current_balance) })),
+      cashSources: cash.rows.map((c) => ({ source: c.category === 'MAIN_CASH' ? 'MAIN_CASH' : 'OWN_DRAWER', accountId: c.id, name: c.name, balance: hideDrawer && c.category === 'CASH_DRAWER' ? null : Number(c.current_balance) })),
     };
   }
 

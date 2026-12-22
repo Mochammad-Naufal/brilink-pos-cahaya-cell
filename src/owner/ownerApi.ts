@@ -1,7 +1,7 @@
 import { apiJson } from '../auth/api.ts';
 import type {
   AccountMutationRecord, AttentionItem, DailyPerformancePoint, FinancialKPIs, OperationalAccount,
-  Outlet, OwnerActionItem, OwnerMonitoringItem, ShiftAuditRecord, Transaction,
+  Outlet, OwnerActionItem, OwnerMonitoringItem, ShiftAuditRecord, Transaction, VarianceHistoryEntry,
 } from '../types/dashboard.ts';
 
 export interface RangeParams { period: string; from?: string; to?: string; outletId?: string }
@@ -45,6 +45,31 @@ export interface Cashflow {
   daily: Array<{ date: string; dayLabel: string; net: number }>;
 }
 
+type Phase = 'OPENING' | 'CLOSING';
+/** Bahan pemeriksaan satu selisih: hitungan laci terakhir sebelumnya, pergerakan sesudahnya, dan hitung ulang (bila ada). */
+export interface VarianceInfo {
+  lastCount: { at: string; amount: number; kind: 'OPENING' | 'CLOSING' | 'RECONCILIATION' | 'RECOUNT'; by: string } | null;
+  movements: { total: number; net: number; recent: { at: string; description: string; amount: number; by: string | null }[] };
+  recount: {
+    id: string; status: 'REQUESTED' | 'PENDING_REVIEW' | 'MATCHED' | 'APPLIED' | 'DISMISSED' | 'CANCELLED'; message: string | null; requestedAt: string;
+    cashierNote: string | null; countedAt: string | null; expected: number | null; actual: number | null; variance: number | null; stale: boolean;
+  } | null;
+  canRequest: boolean;
+  blockedReason: string | null;
+}
+export interface CashierRecord {
+  range: { from: string; to: string };
+  shifts: { closed: number; neat: number; autoClosed: number };
+  confirmed: { count: number; short: number; over: number };
+  transactions: { count: number; fee: number };
+  pending: OwnerActionItem[];
+}
+export interface CashierVariance {
+  id: string; source: 'SHIFT' | 'SHIFT_OPENING' | 'RECONCILIATION'; autoClosed: boolean; occurredAt: string; detail: string | null; amount: number; finalAmount: number | null;
+  status: 'PENDING' | 'MONITORING' | 'CONFIRMED_CASHIER' | 'NOT_CASHIER_FAULT' | 'RESOLVED_LEGACY' | 'APPROVED' | 'DISMISSED';
+  history: VarianceHistoryEntry[];
+}
+
 export const ownerApi = {
   overview: (p: RangeParams) => apiJson<Overview>(`/owner/overview?${qs(p)}`),
   transactions: (p: RangeParams) => apiJson<Transaction[]>(`/owner/transactions?${qs(p)}`),
@@ -57,4 +82,12 @@ export const ownerApi = {
       method: 'PATCH',
       body: { status: d.status, ...(d.outcome ? { outcome: d.outcome } : {}), ...(d.note ? { note: d.note } : {}) },
     }),
+  varianceInfo: (shiftId: string, phase: Phase) => apiJson<VarianceInfo>(`/owner/shifts/${shiftId}/variance?phase=${phase}`),
+  requestRecount: (shiftId: string, phase: Phase, message?: string) =>
+    apiJson<VarianceInfo>(`/owner/shifts/${shiftId}/recount`, { method: 'POST', body: { phase, ...(message ? { message } : {}) } }),
+  cancelRecount: (id: string) => apiJson<VarianceInfo>(`/owner/recounts/${id}/cancel`, { method: 'POST' }),
+  decideRecount: (id: string, apply: boolean, note?: string) =>
+    apiJson<VarianceInfo>(`/owner/recounts/${id}/decide`, { method: 'POST', body: { apply, ...(note ? { note } : {}) } }),
+  cashierRecord: (id: string, from: string, to: string) => apiJson<CashierRecord>(`/owner/cashiers/${id}/record?period=custom&from=${from}&to=${to}`),
+  cashierVariances: (id: string, offset = 0) => apiJson<{ hasMore: boolean; items: CashierVariance[] }>(`/owner/cashiers/${id}/variances?offset=${offset}`),
 };

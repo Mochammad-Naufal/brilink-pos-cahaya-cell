@@ -112,6 +112,7 @@ enum JournalSource {
   ACCOUNT_TRANSFER_REVERSAL
   SHIFT_VARIANCE
   SHIFT_OPENING_VARIANCE
+  DRAWER_RECOUNT
   MANUAL_ADJUSTMENT
   COMMISSION_SETTLEMENT
   FINANCE_ENTRY
@@ -164,6 +165,7 @@ model Business {
   cashPermits        CashReconciliationPermit[]
   cashReconciliations CashReconciliation[]
   varianceEvents VarianceEvent[]
+  drawerRecounts DrawerRecount[]
 }
 
 model Outlet {
@@ -196,6 +198,7 @@ model Outlet {
   financeEntries FinanceEntry[]
   cashReconciliations CashReconciliation[]
   varianceEvents VarianceEvent[]
+  drawerRecounts DrawerRecount[]
 }
 
 // ───────────────────────── Pengguna & sesi ─────────────────────────
@@ -255,6 +258,9 @@ model User {
   cashReconReviewed   CashReconciliation[]       @relation("ReconReviewer")
   varianceAsCashier VarianceEvent[] @relation("VarianceCashier")
   varianceAsActor   VarianceEvent[] @relation("VarianceActor")
+  recountsAsCashier DrawerRecount[] @relation("RecountCashier")
+  recountsRequested DrawerRecount[] @relation("RecountRequester")
+  recountsDecided   DrawerRecount[] @relation("RecountDecider")
 }
 
 model UserSession {
@@ -342,6 +348,7 @@ model OperationalAccount {
   commissionSettlements CommissionSettlement[]
   financeEntries FinanceEntry[]
   cashReconciliationLines CashReconciliationLine[]
+  drawerRecounts DrawerRecount[]
 }
 
 model JournalEntry {
@@ -384,6 +391,7 @@ model JournalEntry {
   commissionSettlements CommissionSettlement[]
   cashReconAdjustments CashReconciliation[] @relation("ReconAdjustmentJournal")
   varianceEvents VarianceEvent[]
+  drawerRecounts DrawerRecount[]
 }
 
 /// Buku besar: hanya boleh ditambah (append-only), dijaga trigger di SQL migrasi.
@@ -514,6 +522,7 @@ model Shift {
   @@index([cashierUserId, status])
   @@map("shifts")
   varianceEvents VarianceEvent[]
+  drawerRecounts DrawerRecount[]
 }
 
 /// Hitungan saldo per rekening/kas saat shift ditutup. Selisih dibukukan lewat jurnal penyesuaian (OD-SHIFT-02).
@@ -1018,4 +1027,43 @@ model VarianceEvent {
   @@index([businessId, occurredAt])
   @@index([cashierUserId, occurredAt])
   @@map("variance_events")
+}
+
+/// Permintaan Owner agar kasir menghitung ulang lacinya saat meninjau selisih buka/tutup shift.
+/// Status, isi angka, dan urutannya dijaga CHECK dan trigger di migrasi hitung_ulang_laci.
+model DrawerRecount {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId          String    @map("business_id") @db.Uuid
+  outletId            String    @map("outlet_id") @db.Uuid
+  shiftId             String    @map("shift_id") @db.Uuid
+  /// OPENING atau CLOSING.
+  phase               String
+  cashierUserId       String    @map("cashier_user_id") @db.Uuid
+  drawerAccountId     String    @map("drawer_account_id") @db.Uuid
+  /// REQUESTED, PENDING_REVIEW, MATCHED, APPLIED, DISMISSED, CANCELLED.
+  status              String    @default("REQUESTED")
+  message             String?
+  requestedByUserId   String    @map("requested_by_user_id") @db.Uuid
+  requestedAt         DateTime  @default(now()) @map("requested_at") @db.Timestamptz(6)
+  expectedBalance     BigInt?   @map("expected_balance")
+  actualBalance       BigInt?   @map("actual_balance")
+  variance            BigInt?
+  cashierNote         String?   @map("cashier_note")
+  countedAt           DateTime? @map("counted_at") @db.Timestamptz(6)
+  decidedByUserId     String?   @map("decided_by_user_id") @db.Uuid
+  decidedAt           DateTime? @map("decided_at") @db.Timestamptz(6)
+  decisionNote        String?   @map("decision_note")
+  adjustmentJournalId String?   @map("adjustment_journal_id") @db.Uuid
+
+  business          Business           @relation(fields: [businessId], references: [id])
+  outlet            Outlet             @relation(fields: [outletId], references: [id])
+  shift             Shift              @relation(fields: [shiftId], references: [id])
+  cashier           User               @relation("RecountCashier", fields: [cashierUserId], references: [id])
+  drawer            OperationalAccount @relation(fields: [drawerAccountId], references: [id])
+  requestedBy       User               @relation("RecountRequester", fields: [requestedByUserId], references: [id])
+  decidedBy         User?              @relation("RecountDecider", fields: [decidedByUserId], references: [id])
+  adjustmentJournal JournalEntry?      @relation(fields: [adjustmentJournalId], references: [id])
+
+  @@index([shiftId])
+  @@map("drawer_recounts")
 }

@@ -181,7 +181,7 @@ export class OwnerService {
          JOIN journal_entries j ON j.id = l.journal_entry_id
         WHERE l.business_id = $1 AND ${inRangeSql('l.occurred_at', 2, 3)} AND ($4::uuid IS NULL OR a.outlet_id = $4)
           AND j.kind <> 'REVERSAL'
-          AND j.source_type::text NOT IN ('OPENING_BALANCE', 'ACCOUNT_TRANSFER', 'ACCOUNT_TRANSFER_REVERSAL', 'SHIFT_VARIANCE', 'SHIFT_OPENING_VARIANCE', 'CASH_RECONCILIATION', 'MANUAL_ADJUSTMENT')
+          AND j.source_type::text NOT IN ('OPENING_BALANCE', 'ACCOUNT_TRANSFER', 'ACCOUNT_TRANSFER_REVERSAL', 'SHIFT_VARIANCE', 'SHIFT_OPENING_VARIANCE', 'DRAWER_RECOUNT', 'CASH_RECONCILIATION', 'MANUAL_ADJUSTMENT')
           AND NOT EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.reverses_journal_id = j.id)
         GROUP BY 1`,
       [businessId, r.from, r.to, outletId],
@@ -363,7 +363,7 @@ export class OwnerService {
         ORDER BY l.seq DESC LIMIT 1000`,
       [actor.businessId, r.from, r.to, q.outletId ?? null],
     );
-    const CHANNEL: Record<string, string> = { TRANSACTION: 'Transaksi kasir', OPENING_BALANCE: 'Saldo awal', SHIFT_VARIANCE: 'Selisih tutup shift', SHIFT_OPENING_VARIANCE: 'Selisih buka shift' };
+    const CHANNEL: Record<string, string> = { TRANSACTION: 'Transaksi kasir', OPENING_BALANCE: 'Saldo awal', SHIFT_VARIANCE: 'Selisih tutup shift', SHIFT_OPENING_VARIANCE: 'Selisih buka shift', DRAWER_RECOUNT: 'Hitung ulang laci' };
     return rows.map((m) => ({
       id: m.id, outletId: m.outlet_id, accountId: m.account_id, accountName: m.account_name,
       timestamp: fmtDateTimeShort(m.occurred_at), refNumber: m.journal_number, description: m.description ?? '-',
@@ -374,9 +374,8 @@ export class OwnerService {
     }));
   }
 
-  /** Hal yang perlu dilihat Owner sekarang: selisih belum ditinjau, shift terlambat, shift aktif, dan fee khusus hari ini. */
-  async attention(actor: Actor, outletId: string | null) {
-    await sweepOverdueShifts(this.db);
+  /** Selisih shift yang belum diselesaikan Owner (saat buka dan saat tutup), untuk satu kasir atau semua. */
+  private async varianceItems(actor: Actor, outletId: string | null, cashierId: string | null) {
     const variance = await this.db.query<{
       id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date; closed_at: Date | null;
       review: string; review_note: string | null; total_variance: string | null; expected: string | null; actual: string | null; detail: string | null; cashier_note: string | null; close_type: 'MANUAL' | 'AUTO';
@@ -392,33 +391,10 @@ export class OwnerService {
          FROM shifts s JOIN users u ON u.id = s.cashier_user_id JOIN outlets o ON o.id = s.outlet_id
          LEFT JOIN shift_account_closings dc ON dc.shift_id = s.id AND dc.operational_account_id = s.cash_drawer_account_id
         WHERE s.business_id = $1 AND s.status = 'CLOSED' AND (s.has_variance OR s.close_type = 'AUTO') AND s.owner_review_status <> 'RESOLVED'
-          AND ($2::uuid IS NULL OR s.outlet_id = $2)
+          AND ($2::uuid IS NULL OR s.outlet_id = $2) AND ($3::uuid IS NULL OR s.cashier_user_id = $3)
         ORDER BY s.closed_at DESC LIMIT 50`,
-      [actor.businessId, outletId],
+      [actor.businessId, outletId, cashierId],
     );
-    const open = await this.db.query<{ id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date; balance: string }>(
-      `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at, d.current_balance balance
-         FROM shifts s JOIN users u ON u.id = s.cashier_user_id JOIN outlets o ON o.id = s.outlet_id JOIN operational_accounts d ON d.id = s.cash_drawer_account_id
-        WHERE s.business_id = $1 AND s.status = 'OPEN' AND ($2::uuid IS NULL OR s.outlet_id = $2) ORDER BY s.opened_at`,
-      [actor.businessId, outletId],
-    );
-    const resets = await this.db.query<{ id: string; user_id: string; full_name: string; username: string; requested_at: Date; outlet_id: string | null; outlet_name: string | null }>(
-      `SELECT r.id, u.id user_id, u.full_name, u.username, r.requested_at, o.id outlet_id, o.name outlet_name
-         FROM password_reset_requests r JOIN users u ON u.id = r.user_id LEFT JOIN outlets o ON o.id = u.outlet_id
-        WHERE r.business_id = $1 AND r.resolved_at IS NULL AND u.role = 'CASHIER' AND u.account_status = 'ACTIVE'
-        ORDER BY r.requested_at`,
-      [actor.businessId],
-    );
-    const today = isoDate(new Date());
-    const special = await this.db.query<{ id: string; code: string; service_name: string; cashier_name: string; standard_fee: string; actual_fee: string; note: string | null; occurred_at: Date; outlet_id: string; outlet_name: string; principal: string }>(
-      `SELECT t.id, t.transaction_code code, s.name service_name, u.full_name cashier_name, t.standard_fee, t.actual_fee, t.special_fee_note note, t.occurred_at,
-              o.id outlet_id, o.name outlet_name, t.principal_amount principal
-         FROM transactions t JOIN service_types s ON s.id = t.service_type_id JOIN users u ON u.id = t.cashier_user_id JOIN outlets o ON o.id = t.outlet_id
-        WHERE t.business_id = $1 AND t.status = 'POSTED' AND t.is_special_fee AND ${inRangeSql('t.occurred_at', 2, 2)} AND ($3::uuid IS NULL OR t.outlet_id = $3)
-        ORDER BY t.occurred_at DESC LIMIT 50`,
-      [actor.businessId, today, outletId],
-    );
-
     // Selisih yang ditemukan saat BUKA shift (hitungan awal kasir). Bisa ditinjau walau shiftnya masih berjalan.
     const openingVar = await this.db.query<{
       id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date;
@@ -433,21 +409,21 @@ export class OwnerService {
                   string_agg(a.name || ' ' || CASE WHEN c.variance < 0 THEN 'kurang ' ELSE 'lebih ' END || abs(c.variance)::text, ', ' ORDER BY a.name) detail,
                   string_agg(a.name || ': ' || c.note, '; ' ORDER BY a.name) cashier_note
              FROM shift_account_openings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id AND c.variance <> 0) t
-        WHERE s.business_id = $1 AND s.has_opening_variance AND s.opening_review_status <> 'RESOLVED' AND ($2::uuid IS NULL OR s.outlet_id = $2)
+        WHERE s.business_id = $1 AND s.has_opening_variance AND s.opening_review_status <> 'RESOLVED' AND ($2::uuid IS NULL OR s.outlet_id = $2) AND ($3::uuid IS NULL OR s.cashier_user_id = $3)
         ORDER BY s.opened_at DESC LIMIT 50`,
-      [actor.businessId, outletId],
+      [actor.businessId, outletId, cashierId],
     );
 
     // Riwayat kejadian tiap selisih (muncul, ditinjau, dikonfirmasi), terlama dulu.
     const histIds = [...variance.rows, ...openingVar.rows].map((v) => v.id);
-    const histRows = histIds.length === 0 ? [] : (await this.db.query<{ shift_id: string; source: string; event_type: string; occurred_at: Date; actor_name: string | null; note: string | null }>(
-      `SELECT e.shift_id, e.source, e.event_type, e.occurred_at, u.full_name actor_name, e.note
+    const histRows = histIds.length === 0 ? [] : (await this.db.query<{ shift_id: string; source: string; event_type: string; occurred_at: Date; actor_name: string | null; note: string | null; amount: string }>(
+      `SELECT e.shift_id, e.source, e.event_type, e.occurred_at, u.full_name actor_name, e.note, e.amount
          FROM variance_events e LEFT JOIN users u ON u.id = e.actor_user_id
         WHERE e.business_id = $1 AND e.shift_id = ANY($2::uuid[]) ORDER BY e.occurred_at, e.created_at`,
       [actor.businessId, histIds],
     )).rows;
     const historyOf = (shiftId: string, source: 'SHIFT' | 'SHIFT_OPENING') => histRows.filter((h) => h.shift_id === shiftId && h.source === source)
-      .map((h) => ({ eventType: h.event_type, occurredAt: fmtDateTimeShort(h.occurred_at), actorName: h.actor_name, note: h.note }));
+      .map((h) => ({ eventType: h.event_type, occurredAt: fmtDateTimeShort(h.occurred_at), actorName: h.actor_name, note: h.note, amount: n(h.amount) }));
 
     const closingItems = variance.rows.map((v) => {
       // amount/variance = total selisih semua rekening yang dihitung; systemCash/actualCash = hitungan laci kasir.
@@ -506,7 +482,45 @@ export class OwnerService {
         contextPayload: { targetTab: 'shifts', statusFilter: 'discrepancy', shiftId: v.id },
       };
     });
-    const actionItems = [...openingItems, ...closingItems];
+    // Hitung ulang laci: hasil yang masuk perlu keputusan Owner, jadi selisihnya kembali ke daftar "menunggu" walau sudah pernah ditinjau.
+    const active = histIds.length === 0 ? [] : (await this.db.query<{ shift_id: string; phase: string; status: 'REQUESTED' | 'PENDING_REVIEW' }>(
+      `SELECT shift_id, phase, status FROM drawer_recounts WHERE business_id = $1 AND shift_id = ANY($2::uuid[]) AND status IN ('REQUESTED', 'PENDING_REVIEW')`,
+      [actor.businessId, histIds],
+    )).rows;
+    return [...openingItems, ...closingItems].map((i) => {
+      const recountStatus = active.find((a) => a.shift_id === i.shiftId && a.phase === i.phase)?.status;
+      return recountStatus === 'PENDING_REVIEW'
+        ? { ...i, recountStatus, status: 'pending' as const, description: `${i.cashierName} sudah menghitung ulang lacinya dan hasilnya berbeda dari saldo. Putuskan hasilnya. ${i.description}` }
+        : { ...i, recountStatus };
+    });
+  }
+
+  /** Hal yang perlu dilihat Owner sekarang: selisih belum ditinjau, shift terlambat, shift aktif, dan fee khusus hari ini. */
+  async attention(actor: Actor, outletId: string | null) {
+    await sweepOverdueShifts(this.db);
+    const actionItems = await this.varianceItems(actor, outletId, null);
+    const open = await this.db.query<{ id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date; balance: string }>(
+      `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at, d.current_balance balance
+         FROM shifts s JOIN users u ON u.id = s.cashier_user_id JOIN outlets o ON o.id = s.outlet_id JOIN operational_accounts d ON d.id = s.cash_drawer_account_id
+        WHERE s.business_id = $1 AND s.status = 'OPEN' AND ($2::uuid IS NULL OR s.outlet_id = $2) ORDER BY s.opened_at`,
+      [actor.businessId, outletId],
+    );
+    const resets = await this.db.query<{ id: string; user_id: string; full_name: string; username: string; requested_at: Date; outlet_id: string | null; outlet_name: string | null }>(
+      `SELECT r.id, u.id user_id, u.full_name, u.username, r.requested_at, o.id outlet_id, o.name outlet_name
+         FROM password_reset_requests r JOIN users u ON u.id = r.user_id LEFT JOIN outlets o ON o.id = u.outlet_id
+        WHERE r.business_id = $1 AND r.resolved_at IS NULL AND u.role = 'CASHIER' AND u.account_status = 'ACTIVE'
+        ORDER BY r.requested_at`,
+      [actor.businessId],
+    );
+    const today = isoDate(new Date());
+    const special = await this.db.query<{ id: string; code: string; service_name: string; cashier_name: string; standard_fee: string; actual_fee: string; note: string | null; occurred_at: Date; outlet_id: string; outlet_name: string; principal: string }>(
+      `SELECT t.id, t.transaction_code code, s.name service_name, u.full_name cashier_name, t.standard_fee, t.actual_fee, t.special_fee_note note, t.occurred_at,
+              o.id outlet_id, o.name outlet_name, t.principal_amount principal
+         FROM transactions t JOIN service_types s ON s.id = t.service_type_id JOIN users u ON u.id = t.cashier_user_id JOIN outlets o ON o.id = t.outlet_id
+        WHERE t.business_id = $1 AND t.status = 'POSTED' AND t.is_special_fee AND ${inRangeSql('t.occurred_at', 2, 2)} AND ($3::uuid IS NULL OR t.outlet_id = $3)
+        ORDER BY t.occurred_at DESC LIMIT 50`,
+      [actor.businessId, today, outletId],
+    );
 
     const attentionItems = [
       ...resets.rows.map((r) => ({
@@ -516,7 +530,7 @@ export class OwnerService {
         resolved: false, timestamp: fmtTime(r.requested_at), cashierId: r.user_id,
       })),
       ...actionItems.filter((a) => a.status === 'pending').map((a) => ({
-        id: `att-${a.id}`, type: 'reconciliation' as const, title: a.closeType === 'AUTO' ? a.title : `Selisih ${a.phase === 'OPENING' ? 'buka shift' : 'tutup shift'} ${rp(a.variance)} (${a.variance < 0 ? 'kurang' : 'lebih'})`,
+        id: `att-${a.id}`, type: 'reconciliation' as const, title: a.recountStatus === 'PENDING_REVIEW' ? `Hasil hitung ulang laci ${a.cashierName}` : a.closeType === 'AUTO' ? a.title : `Selisih ${a.phase === 'OPENING' ? 'buka shift' : 'tutup shift'} ${rp(a.variance)} (${a.variance < 0 ? 'kurang' : 'lebih'})`,
         description: a.description, outletId: a.outletId, outletName: a.outletName, amount: a.variance,
         severity: a.severity, actionLabel: 'Tinjau selisih', resolved: false, timestamp: a.submittedAt,
       })),
@@ -590,10 +604,20 @@ export class OwnerService {
           [shiftId, actor.businessId, dto.status, actor.userId, dto.note?.trim() || null],
         );
       }
+      const recounts = await tx.query<{ active: number; applied: string }>(
+        `SELECT count(*) FILTER (WHERE status IN ('REQUESTED', 'PENDING_REVIEW'))::int active, COALESCE(sum(variance) FILTER (WHERE status = 'APPLIED'), 0) applied
+           FROM drawer_recounts WHERE shift_id = $1 AND phase = $2`,
+        [shiftId, phase],
+      );
+      if (dto.status === 'RESOLVED' && recounts.rows[0].active > 0) {
+        throw appError(409, 'RECOUNT_ACTIVE', 'Hitung ulang laci belum selesai. Putuskan atau batalkan dulu, lalu ambil keputusan akhir.');
+      }
+      // Selisih akhir: selisih semula ditambah koreksi dari hitung ulang yang dipakai.
+      const amount = n(rows[0].total_variance) + n(recounts.rows[0].applied);
       const eventType = dto.status === 'REVIEWED' ? 'MONITORING' : dto.outcome === 'CASHIER_FAULT' ? 'CONFIRMED_CASHIER' : 'NOT_CASHIER_FAULT';
       await recordVarianceEvent(tx, {
         businessId: actor.businessId, outletId: rows[0].outlet_id, shiftId, phase, eventType, cashierUserId: rows[0].cashier_user_id,
-        actorUserId: actor.userId, amount: n(rows[0].total_variance), note: dto.note,
+        actorUserId: actor.userId, amount, note: dto.note,
       });
       await writeAudit(tx, {
         ...actor, actorUserId: actor.userId, action: opening ? 'shift.opening_review' : 'shift.review', entityType: 'shift', entityId: shiftId,
@@ -602,5 +626,87 @@ export class OwnerService {
       });
     });
     return { id: shiftId, ownerReviewStatus: dto.status, outcome: dto.outcome ?? null };
+  }
+
+  // ── Riwayat dan performa satu kasir ────────────────────────────────────
+
+  private async assertCashier(actor: Actor, id: string) {
+    assertUuid(id, 'Kasir tidak valid.');
+    const { rows } = await this.db.query(`SELECT 1 FROM users WHERE id = $1 AND business_id = $2 AND role = 'CASHIER'`, [id, actor.businessId]);
+    if (!rows[0]) throw appError(404, 'NOT_FOUND', 'Kasir tidak ditemukan.');
+  }
+
+  /**
+   * Performa kasir pada satu periode, beserta selisih yang masih menunggu keputusan (tidak terikat periode).
+   * Hanya selisih yang DIKONFIRMASI Owner yang dihitung ke kasir. Tidak ada nilai gabungan: tiap ukuran berdiri sendiri.
+   */
+  async cashierRecord(actor: Actor, id: string, q: RangeQuery) {
+    await this.assertCashier(actor, id);
+    await sweepOverdueShifts(this.db, id);
+    const r = resolveRange(q);
+    const [shifts, confirmed, trx, pending] = await Promise.all([
+      this.db.query<{ closed: number; neat: number; auto_closed: number }>(
+        `SELECT count(*)::int closed, count(*) FILTER (WHERE NOT s.has_variance AND NOT s.has_opening_variance AND s.close_type = 'MANUAL')::int neat,
+                count(*) FILTER (WHERE s.close_type = 'AUTO')::int auto_closed
+           FROM shifts s WHERE s.cashier_user_id = $1 AND s.business_id = $2 AND s.status = 'CLOSED' AND ${inRangeSql('s.opened_at', 3, 4)}`,
+        [id, actor.businessId, r.from, r.to],
+      ),
+      this.db.query<{ count: number; short: string; surplus: string }>(
+        `SELECT count(*)::int count, COALESCE(-sum(e.amount) FILTER (WHERE e.amount < 0), 0) short, COALESCE(sum(e.amount) FILTER (WHERE e.amount > 0), 0) surplus
+           FROM variance_events e JOIN shifts s ON s.id = e.shift_id
+          WHERE e.cashier_user_id = $1 AND e.business_id = $2 AND e.event_type = 'CONFIRMED_CASHIER' AND NOT (e.source = 'SHIFT' AND s.close_type = 'AUTO')
+            AND ${inRangeSql('s.opened_at', 3, 4)}`,
+        [id, actor.businessId, r.from, r.to],
+      ),
+      this.db.query<{ count: number; fee: string }>(
+        `SELECT count(*)::int count, COALESCE(sum(t.actual_fee), 0) fee FROM transactions t
+          WHERE t.cashier_user_id = $1 AND t.business_id = $2 AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 3, 4)}`,
+        [id, actor.businessId, r.from, r.to],
+      ),
+      this.varianceItems(actor, null, id),
+    ]);
+    const s = shifts.rows[0], c = confirmed.rows[0], t = trx.rows[0];
+    return {
+      range: { from: r.from, to: r.to },
+      shifts: { closed: s.closed, neat: s.neat, autoClosed: s.auto_closed },
+      confirmed: { count: c.count, short: n(c.short), over: n(c.surplus) },
+      transactions: { count: t.count, fee: n(t.fee) },
+      pending,
+    };
+  }
+
+  /** Semua selisih yang pernah terkait kasir ini (buka shift, tutup shift, pencocokan saldo) beserta tindak lanjutnya, terbaru dulu. */
+  async cashierVariances(actor: Actor, id: string, offset: number) {
+    await this.assertCashier(actor, id);
+    const PAGE = 10;
+    const { rows } = await this.db.query<{ source: string; ref: string; amount: string; detail: string | null; occurred_at: Date; auto: boolean | null }>(
+      `SELECT e.source, COALESCE(e.shift_id, e.reconciliation_id) AS ref, e.amount, e.detail, e.occurred_at, (e.source = 'SHIFT' AND s.close_type = 'AUTO') auto
+         FROM variance_events e LEFT JOIN shifts s ON s.id = e.shift_id
+        WHERE e.business_id = $1 AND e.cashier_user_id = $2 AND e.event_type = 'DETECTED' ORDER BY e.occurred_at DESC, e.id LIMIT $3 OFFSET $4`,
+      [actor.businessId, id, PAGE + 1, offset],
+    );
+    const page = rows.slice(0, PAGE);
+    const events = page.length === 0 ? [] : (await this.db.query<{ source: string; ref: string; event_type: string; occurred_at: Date; actor_name: string | null; note: string | null; amount: string }>(
+      `SELECT e.source, COALESCE(e.shift_id, e.reconciliation_id) AS ref, e.event_type, e.occurred_at, u.full_name actor_name, e.note, e.amount
+         FROM variance_events e LEFT JOIN users u ON u.id = e.actor_user_id
+        WHERE e.business_id = $1 AND COALESCE(e.shift_id, e.reconciliation_id) = ANY($2::uuid[]) ORDER BY e.occurred_at, e.created_at`,
+      [actor.businessId, page.map((x) => x.ref)],
+    )).rows;
+    const FINAL = ['CONFIRMED_CASHIER', 'NOT_CASHIER_FAULT', 'RESOLVED_LEGACY', 'APPROVED', 'DISMISSED'];
+    return {
+      hasMore: rows.length > PAGE,
+      items: page.map((x) => {
+        const own = events.filter((e) => e.ref === x.ref && e.source === x.source);
+        const final = own.filter((e) => FINAL.includes(e.event_type)).at(-1);
+        return {
+          id: `${x.source}-${x.ref}`, source: x.source, autoClosed: !!x.auto, occurredAt: x.occurred_at, detail: x.detail,
+          amount: n(x.amount),
+          /** Selisih setelah hitung ulang; hanya ada setelah keputusan akhir. */
+          finalAmount: final ? n(final.amount) : null,
+          status: final?.event_type ?? (own.some((e) => e.event_type === 'MONITORING') ? 'MONITORING' : 'PENDING'),
+          history: own.map((e) => ({ eventType: e.event_type, occurredAt: fmtDateTimeShort(e.occurred_at), actorName: e.actor_name, note: e.note, amount: n(e.amount) })),
+        };
+      }),
+    };
   }
 }

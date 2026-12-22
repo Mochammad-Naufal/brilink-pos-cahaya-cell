@@ -46,6 +46,10 @@ export type OpenWindow =
   | { allowed: true; assignment: { id: string; name: string; startAt: Date; endAt: Date; lateMinutes: number } }
   | { allowed: false; code: 'TOO_EARLY' | 'SCHEDULE_ENDED' | 'ASSIGNMENT_USED' | 'NOT_SCHEDULED'; message: string; next: { name: string; startAt: Date; endAt: Date; opensAt: Date } | null };
 
+export type ReviewStatus = 'NOT_REVIEWED' | 'REVIEWED' | 'RESOLVED';
+/** Hitungan satu kas/rekening saat buka atau tutup shift. */
+export interface CountLine { name: string; expected: number; actual: number; variance: number; note: string | null }
+
 @Injectable()
 export class ScheduleService {
   constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
@@ -325,23 +329,33 @@ export class ScheduleService {
     return rows[0];
   }
 
-  /** 10 shift terakhir satu kasir untuk halaman detail kasir (hanya baca). */
-  async cashierShifts(actor: Actor, id: string) {
+  /** Riwayat shift satu kasir untuk halaman detail kasir, terbaru dulu, beserta hitungan per kas/rekening saat buka dan tutup (hanya baca). */
+  async cashierShifts(actor: Actor, id: string, offset = 0) {
     await this.photoTarget(this.db, actor, id);
+    const PAGE = 10;
     const { rows } = await this.db.query<{
-      id: string; opened_at: Date; closed_at: Date | null; status: 'OPEN' | 'CLOSED'; close_type: 'MANUAL' | 'AUTO';
-      has_variance: boolean; review: 'NOT_REVIEWED' | 'REVIEWED' | 'RESOLVED'; variance: string | null; opening_cash: string;
+      id: string; opened_at: Date; closed_at: Date | null; status: 'OPEN' | 'CLOSED'; close_type: 'MANUAL' | 'AUTO'; opening_cash: string;
+      has_variance: boolean; review: ReviewStatus; has_opening_variance: boolean; opening_review: ReviewStatus; opening: CountLine[] | null; closing: CountLine[] | null;
     }>(
       `SELECT s.id, s.opened_at, s.closed_at, s.status, s.close_type, s.has_variance, s.owner_review_status review, s.opening_cash::text,
-              (SELECT sum(c.variance)::text FROM shift_account_closings c WHERE c.shift_id = s.id) variance
+              s.has_opening_variance, s.opening_review_status opening_review,
+              (SELECT json_agg(json_build_object('name', a.name, 'expected', c.expected_balance, 'actual', c.actual_balance, 'variance', c.variance, 'note', c.note)
+                               ORDER BY (a.category = 'CASH_DRAWER') DESC, a.name)
+                 FROM shift_account_openings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id) opening,
+              (SELECT json_agg(json_build_object('name', a.name, 'expected', c.expected_balance, 'actual', c.actual_balance, 'variance', c.variance, 'note', c.note)
+                               ORDER BY (a.category = 'CASH_DRAWER') DESC, a.name)
+                 FROM shift_account_closings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id) closing
          FROM shifts s WHERE s.cashier_user_id = $1 AND s.business_id = $2
-        ORDER BY s.opened_at DESC LIMIT 10`,
-      [id, actor.businessId],
+        ORDER BY s.opened_at DESC, s.id LIMIT $3 OFFSET $4`,
+      [id, actor.businessId, PAGE + 1, offset],
     );
+    const sum = (l: CountLine[] | null) => (l ? l.reduce((a, x) => a + x.variance, 0) : null);
     return {
-      shifts: rows.map((r) => ({
-        id: r.id, openedAt: r.opened_at, closedAt: r.closed_at, status: r.status, closeType: r.close_type,
-        hasVariance: r.has_variance, reviewStatus: r.review, openingCash: Number(r.opening_cash), variance: r.variance === null ? null : Number(r.variance),
+      hasMore: rows.length > PAGE,
+      shifts: rows.slice(0, PAGE).map((r) => ({
+        id: r.id, openedAt: r.opened_at, closedAt: r.closed_at, status: r.status, closeType: r.close_type, openingCash: Number(r.opening_cash),
+        hasVariance: r.has_variance, reviewStatus: r.review, variance: sum(r.closing), closing: r.closing,
+        hasOpeningVariance: r.has_opening_variance, openingReviewStatus: r.opening_review, openingVariance: sum(r.opening), opening: r.opening,
       })),
     };
   }
@@ -390,7 +404,8 @@ export class ScheduleService {
                 nx.name next_name, nx.start_at next_start, nx.end_at next_end,
                 ls.opened_at last_opened, ls.closed_at last_closed, ls.status last_status, ls.close_type last_close_type,
                 (SELECT count(*)::int FROM shifts s WHERE s.cashier_user_id = u.id AND s.status = 'CLOSED'
-                    AND (s.has_variance OR s.close_type = 'AUTO') AND s.owner_review_status <> 'RESOLVED') pending_review,
+                    AND (s.has_variance OR s.close_type = 'AUTO') AND s.owner_review_status <> 'RESOLVED')
+                  + (SELECT count(*)::int FROM shifts s WHERE s.cashier_user_id = u.id AND s.has_opening_variance AND s.opening_review_status <> 'RESOLVED') pending_review,
                 (SELECT count(*)::int FROM transactions t WHERE t.cashier_user_id = u.id AND t.status = 'POSTED') tx_count,
                 (SELECT r.requested_at FROM password_reset_requests r WHERE r.user_id = u.id AND r.resolved_at IS NULL) reset_requested_at,
                 ph.content_type photo_type, ph.data photo_data

@@ -41,7 +41,7 @@ export function TransactionForm({ options, serviceId: forcedService, onSaved, on
   const effectiveFee = special ? Number(specialFee || 0) : standard ?? 0;
   const source = options.cashSources.find((c) => c.source === cashSource);
   const cashGoesOut = service?.fundFlow === 'ACCOUNT_IN_CASH_OUT';
-  const lowCash = cashGoesOut && source !== undefined && principal > source.balance;
+  const lowCash = cashGoesOut && source !== undefined && source.balance !== null && principal > source.balance;
   const follows = service?.feeFollowsPrincipalAccount ?? false;
   // Layanan setor tunai (transfer, top-up, tagihan): uang pelanggan selalu masuk laci kasir, dan pelanggan boleh transfer sendiri.
   const cashIn = service?.fundFlow === 'CASH_IN_ACCOUNT_OUT';
@@ -189,7 +189,7 @@ export function TransactionForm({ options, serviceId: forcedService, onSaved, on
                   <input type="radio" name="cashSource" checked={cashSource === c.source} onChange={() => setCashSource(c.source)} />
                   {c.source === 'OWN_DRAWER' ? 'Laci saya' : 'Kas Induk'}
                 </span>
-                <span className="text-slate-500">{rupiah(c.balance)}</span>
+                <span className="text-slate-500">{c.balance === null ? 'Sedang dihitung ulang' : rupiah(c.balance)}</span>
               </label>
             ))}
           </div>

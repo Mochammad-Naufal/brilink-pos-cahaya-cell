@@ -37,7 +37,7 @@ export function SummaryCards({ state, accounts, accountId, onPickAccount }: {
   return (
     <>
       <div className={`grid gap-2 sm:gap-3 ${accounts ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-3'}`}>
-        <div className={card}><p className={label}>Saldo laci</p><p className={value}>{rupiah(state.drawer.balance)}</p></div>
+        <div className={card}><p className={label}>Saldo laci</p>{state.drawer.balance === null ? <p className="mt-1 text-xs font-semibold text-slate-500">Tampil lagi setelah hitung ulang terkirim</p> : <p className={value}>{rupiah(state.drawer.balance)}</p>}</div>
         {accounts && (
           acc ? (
             <button

@@ -1,27 +1,16 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar } from './Avatar.tsx';
 import { DeleteCashierDialog } from './DeleteCashierDialog.tsx';
+import { Performance, PendingVariances, ShiftHistory, VarianceHistory } from './CashierRecord.tsx';
 import { PhotoCropper } from './PhotoCropper.tsx';
+import { Section } from './Section.tsx';
 import { accountLabel, accountTone, dateLong, dayShort, ResetRequested, TodayBadge } from './shared.tsx';
 import { btnAccent, btnGhost, btnPrimary, Spinner } from '../schedule/fx.tsx';
-import { hm, KIND_LABEL, scheduleApi, STATUS_CLS, STATUS_LABEL, type CashierOverview, type CashierShift } from '../schedule/scheduleApi.ts';
+import { hm, KIND_LABEL, scheduleApi, STATUS_CLS, STATUS_LABEL, type CashierOverview } from '../schedule/scheduleApi.ts';
 import { settingsApi, type CashierWithPassword } from '../settings/settingsApi.ts';
 import { Badge, Card, ErrorNote, errorText, Field, inputCls, rupiah, useLoad } from '../settings/ui.tsx';
 
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
-const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${rupiah(Math.abs(n))}`;
-
-function Section({ title, hint, children, className = '' }: { title: string; hint?: string; children: ReactNode; className?: string }) {
-  return (
-    <Card className={`fx-fade ${className}`}>
-      <div className="mb-3 flex items-baseline justify-between gap-2">
-        <h3 className="font-extrabold text-[#001E36]">{title}</h3>
-        {hint && <span className="text-[11px] text-slate-400">{hint}</span>}
-      </div>
-      {children}
-    </Card>
-  );
-}
 
 function Stat({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -29,26 +18,6 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
       <div className="mt-1 text-sm font-extrabold text-[#001E36] tabular-nums">{children}</div>
     </div>
-  );
-}
-
-function ShiftRow({ s }: { s: CashierShift }) {
-  const needsReview = (s.hasVariance || s.closeType === 'AUTO') && s.reviewStatus !== 'RESOLVED' && s.status === 'CLOSED';
-  return (
-    <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-100 py-2.5 first:border-t-0">
-      <div className="min-w-0">
-        <p className="text-sm font-bold text-[#001E36]">{dayShort(s.openedAt)} <span className="font-normal text-slate-500">{hm(s.openedAt)}{s.closedAt ? `–${hm(s.closedAt)}` : ''}</span></p>
-        <p className="text-[11px] text-slate-400">Kas awal {rupiah(s.openingCash)}</p>
-      </div>
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        {s.status === 'OPEN' ? <Badge tone="green">Berjalan</Badge> : <Badge tone="slate">Ditutup</Badge>}
-        {s.closeType === 'AUTO' && <Badge tone="amber">tutup otomatis</Badge>}
-        {s.status === 'CLOSED' && (
-          <span className={`text-xs font-bold tabular-nums ${s.variance ? 'text-rose-600' : 'text-slate-400'}`}>{s.variance ? `Selisih ${signed(s.variance)}` : 'Tanpa selisih'}</span>
-        )}
-        {needsReview && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">Perlu ditinjau</span>}
-      </div>
-    </li>
   );
 }
 
@@ -163,8 +132,8 @@ export function CashierDetail({ c, today, onBack, onChanged }: { c: CashierOverv
   const info = useLoad(() => settingsApi.cashiers(), key);
   const agenda = useLoad(async () => {
     const to = addDays(today, 13);
-    const [a, d, sh] = await Promise.all([scheduleApi.schedule(today, to, c.id), scheduleApi.dayOffs(today, to, c.id), scheduleApi.cashierShifts(c.id)]);
-    return { assignments: a.assignments, dayOffs: d.dayOffs, shifts: sh.shifts };
+    const [a, d] = await Promise.all([scheduleApi.schedule(today, to, c.id), scheduleApi.dayOffs(today, to, c.id)]);
+    return { assignments: a.assignments, dayOffs: d.dayOffs };
   }, key);
   const item = info.data?.find((x) => x.id === c.id);
   const changed = () => { setKey((n) => n + 1); onChanged(); };
@@ -192,7 +161,9 @@ export function CashierDetail({ c, today, onBack, onChanged }: { c: CashierOverv
         <span aria-hidden>←</span> Kembali ke daftar
       </button>
 
-      {/* HP/tablet: satu kolom berurutan (profil, ringkasan, jadwal, shift, kelola akun). ≥1024: dua kolom bebas tinggi. */}
+      <PendingVariances cashierId={c.id} today={today} refreshKey={key} onChanged={changed} />
+
+      {/* HP/tablet: satu kolom berurutan (profil, ringkasan, performa, jadwal, riwayat, kelola akun). ≥1024: dua kolom bebas tinggi. */}
       <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start">
        <div className="contents lg:flex lg:flex-col lg:gap-3">
         <Card className="order-1 lg:order-none">
@@ -226,17 +197,18 @@ export function CashierDetail({ c, today, onBack, onChanged }: { c: CashierOverv
           <Stat label="Selisih belum ditinjau"><span className={c.pendingReview > 0 ? 'text-rose-600' : ''}>{c.pendingReview}</span></Stat>
         </div>
 
+        <div className="order-2 lg:order-none"><Performance cashierId={c.id} today={today} refreshKey={key} /></div>
+
         <Section title="Jadwal" hint="14 hari ke depan" className="order-3 lg:order-none">
           {!agenda.data ? <p className="text-sm text-slate-400">{agenda.error ?? 'Memuat…'}</p>
             : rows.length === 0 ? <p className="py-3 text-sm text-slate-500">Belum ada jadwal atau libur dalam 14 hari ke depan.</p>
             : <ul className="divide-y divide-slate-100">{rows.map((r, i) => <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 first:pt-0">{r.node}</li>)}</ul>}
         </Section>
 
-        <Section title="Shift terakhir" hint="maksimal 10" className="order-4 lg:order-none">
-          {!agenda.data ? <p className="text-sm text-slate-400">{agenda.error ?? 'Memuat…'}</p>
-            : agenda.data.shifts.length === 0 ? <p className="py-3 text-sm text-slate-500">Kasir ini belum pernah membuka shift.</p>
-            : <ul>{agenda.data.shifts.map((s) => <ShiftRow key={s.id} s={s} />)}</ul>}
-        </Section>
+        <div className="order-4 space-y-3 lg:order-none">
+          <ShiftHistory cashierId={c.id} refreshKey={key} />
+          <VarianceHistory cashierId={c.id} refreshKey={key} />
+        </div>
 
        </div>
       </div>

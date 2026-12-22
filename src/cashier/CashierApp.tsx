@@ -11,6 +11,7 @@ import { BottomSheet } from './BottomSheet.tsx';
 import { CashierNav, type Tab } from './CashierNav.tsx';
 import { ProfileMenu } from './ProfileMenu.tsx';
 import { ReconcileCard } from './ReconcileCard.tsx';
+import { RecountCard } from './RecountCard.tsx';
 import { ServicePicker } from './ServicePicker.tsx';
 import { OpenShift } from './OpenShift.tsx';
 import { SummaryCards } from './SummaryCards.tsx';
@@ -70,6 +71,7 @@ export function CashierApp() {
 
         {s && tab === 'catat' && (
           <>
+            <RecountCard refreshKey={stamp} onSent={refresh} onFound={() => { if (s.drawer.balance !== null) refresh(); }} />
             <ReconcileCard refreshKey={stamp} />
             <div className="mx-auto max-w-3xl lg:max-w-none"><SummaryCards state={s} accounts={s.shift ? flow.data?.accounts ?? null : null} accountId={flowPick} onPickAccount={pickFlowAccount} /></div>
             {saved && (

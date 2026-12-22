@@ -607,6 +607,7 @@ export default function App() {
       <VarianceReviewModal
         item={reviewingVariance}
         onDecide={handleReviewShift}
+        onChanged={() => void reload()}
         onClose={() => setReviewingVariance(null)}
       />
 

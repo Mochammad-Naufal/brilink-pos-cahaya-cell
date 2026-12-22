@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { appError, isUniqueViolation } from '../common/app-error.js';
 import { writeAudit } from '../common/audit.js';
-import { postJournal, systemCoaId, type JournalLine } from '../common/ledger.js';
+import { bookVariance } from '../common/drawer-counts.js';
 import { sweepOverdueShifts } from '../common/shift-sweep.js';
 import { describeVariance, recordVarianceEvent } from '../common/variance-events.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
@@ -56,6 +56,11 @@ export class ShiftsService {
       [userId],
     );
     return rows[0] ?? null;
+  }
+
+  /** Owner sedang meminta kasir ini menghitung ulang lacinya. */
+  async recountRequested(db: Queryable, userId: string): Promise<boolean> {
+    return (await db.query(`SELECT 1 FROM drawer_recounts WHERE cashier_user_id = $1 AND status = 'REQUESTED'`, [userId])).rows.length > 0;
   }
 
   private async drawerOf(db: Queryable, userId: string) {
@@ -132,7 +137,8 @@ export class ShiftsService {
     return {
       photo,
       shift: shift && { id: shift.id, openedAt: shift.opened_at, openingCash: Number(shift.opening_cash), assignment },
-      drawer: { id: drawer.id, name: drawer.name, balance: Number(drawer.current_balance) },
+      // Saldo disembunyikan selama Owner meminta hitung ulang, supaya kasir benar-benar menghitung.
+      drawer: { id: drawer.id, name: drawer.name, balance: (await this.recountRequested(this.db, userId)) ? null : Number(drawer.current_balance) },
       summary,
       recentAutoClose: shift ? null : await this.recentAutoClose(this.db, userId),
     };
@@ -164,35 +170,6 @@ export class ShiftsService {
     await sweepOverdueShifts(this.db);
     if (await this.openShiftOf(this.db, actor.userId)) throw appError(409, 'SHIFT_ALREADY_OPEN', 'Anda sudah memiliki shift yang terbuka.');
     return this.openingAccounts(this.db, actor, false);
-  }
-
-  /** Membukukan selisih hitungan kasir ke akun 5101 sehingga saldo buku = hitungan. Mengembalikan id jurnal, atau null bila semua cocok. */
-  private async bookVariance(
-    tx: Queryable,
-    actor: Actor,
-    o: { shiftId: string; outletId: string; phase: 'OPENING' | 'CLOSING'; lines: Array<{ accountId: string; name: string; variance: number }> },
-  ): Promise<string | null> {
-    if (o.lines.length === 0) return null;
-    const opening = o.phase === 'OPENING';
-    const varianceCoa = await systemCoaId(tx, actor.businessId, 'VARIANCE');
-    const coaOf = new Map(
-      (await tx.query<{ id: string; coa_account_id: string }>(`SELECT id, coa_account_id FROM operational_accounts WHERE id = ANY($1::uuid[])`, [o.lines.map((r) => r.accountId)]))
-        .rows.map((r) => [r.id, r.coa_account_id]),
-    );
-    // Selisih buka shift terjadi sebelum shift berjalan, jadi baris bukunya tidak dihitung sebagai kas masuk/keluar shift.
-    const shiftId = opening ? null : o.shiftId;
-    const lines: JournalLine[] = o.lines.flatMap((r): JournalLine[] => {
-      const amount = Math.abs(r.variance);
-      const desc = `Selisih ${opening ? 'pembukaan' : 'penutupan'} shift: ${r.name}`;
-      // Kurang (aktual < buku): beban selisih bertambah, saldo rekening turun. Lebih: sebaliknya.
-      return r.variance < 0
-        ? [{ coaId: varianceCoa, side: 'DEBIT', amount, description: desc }, { coaId: coaOf.get(r.accountId)!, accountId: r.accountId, shiftId, side: 'CREDIT', amount, description: desc }]
-        : [{ coaId: coaOf.get(r.accountId)!, accountId: r.accountId, shiftId, side: 'DEBIT', amount, description: desc }, { coaId: varianceCoa, side: 'CREDIT', amount, description: desc }];
-    });
-    return (await postJournal(tx, {
-      businessId: actor.businessId, outletId: o.outletId, kind: 'ADJUSTMENT', source: opening ? 'SHIFT_OPENING_VARIANCE' : 'SHIFT_VARIANCE',
-      sourceId: o.shiftId, description: `Penyesuaian selisih ${opening ? 'pembukaan' : 'penutupan'} shift`, actorUserId: actor.userId, lines,
-    })).journalId;
   }
 
   /**
@@ -249,7 +226,8 @@ export class ShiftsService {
         throw e;
       }
 
-      const journalId = await this.bookVariance(tx, actor, { shiftId, outletId, phase: 'OPENING', lines: withVariance });
+      // Selisih buka shift terjadi sebelum shift berjalan, jadi tidak ditandai sebagai kas masuk/keluar shift (tanpa shiftId).
+      const journalId = await bookVariance(tx, actor, { outletId, source: 'SHIFT_OPENING_VARIANCE', sourceId: shiftId, label: 'pembukaan shift', lines: withVariance });
       for (const r of results) {
         await tx.query(
           `INSERT INTO shift_account_openings (shift_id, operational_account_id, expected_balance, actual_balance, variance, note, adjustment_journal_id)
@@ -327,7 +305,7 @@ export class ShiftsService {
       }
 
       const withVariance = results.filter((r) => r.variance !== 0);
-      const journalId = await this.bookVariance(tx, actor, { shiftId: shift.id, outletId: shift.outlet_id, phase: 'CLOSING', lines: withVariance });
+      const journalId = await bookVariance(tx, actor, { outletId: shift.outlet_id, source: 'SHIFT_VARIANCE', sourceId: shift.id, shiftId: shift.id, label: 'penutupan shift', lines: withVariance });
 
       for (const r of results) {
         await tx.query(

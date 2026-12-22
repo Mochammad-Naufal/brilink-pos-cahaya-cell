@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { appError, assertUuid, isUniqueViolation } from '../common/app-error.js';
 import { writeAudit } from '../common/audit.js';
 import { describeVariance, recordVarianceEvent } from '../common/variance-events.js';
+import { countedSince } from '../common/drawer-counts.js';
 import { createFundAccount, defaultOutletId, nextNumber, localPeriod, postJournal, systemCoaId, type JournalLine } from '../common/ledger.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
 import type { Actor } from '../settings/services.service.js';
@@ -400,8 +401,8 @@ export class CashService {
   async approve(actor: Actor, id: string, dto: ReviewDto) {
     assertUuid(id, 'Pencocokan');
     await this.db.transaction(async (tx) => {
-      const r = await tx.query<{ status: string; outlet_id: string; cashier_user_id: string | null }>(
-        `SELECT status, outlet_id, CASE WHEN source = 'CASHIER_PERMIT' THEN performed_by_user_id END cashier_user_id FROM cash_reconciliations WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+      const r = await tx.query<{ status: string; outlet_id: string; counted_at: Date; cashier_user_id: string | null }>(
+        `SELECT status, outlet_id, counted_at, CASE WHEN source = 'CASHIER_PERMIT' THEN performed_by_user_id END cashier_user_id FROM cash_reconciliations WHERE id = $1 AND business_id = $2 FOR UPDATE`,
         [id, actor.businessId],
       );
       if (!r.rows[0]) throw appError(404, 'NOT_FOUND', 'Pencocokan tidak ditemukan');
@@ -412,6 +413,12 @@ export class CashService {
           WHERE l.reconciliation_id = $1 AND l.variance <> 0 ORDER BY l.operational_account_id`,
         [id],
       );
+      const ids = diffs.rows.map((d) => d.operational_account_id);
+      await tx.query(`SELECT 1 FROM operational_accounts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [ids]);
+      const newer = await countedSince(tx, ids, r.rows[0].counted_at);
+      if (newer.length > 0) {
+        throw appError(409, 'COUNT_STALE', `${newer.join(', ')} sudah dihitung lagi setelah pencocokan ini, jadi saldonya sudah mengikuti hitungan yang lebih baru. Tolak hasil ini, lalu cocokkan ulang bila perlu.`);
+      }
       const varianceCoa = await systemCoaId(tx, actor.businessId, 'VARIANCE');
       const journalLines = diffs.rows.flatMap((d): JournalLine[] => {
         const v = Number(d.variance);

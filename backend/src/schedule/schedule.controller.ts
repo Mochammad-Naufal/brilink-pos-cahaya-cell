@@ -14,6 +14,8 @@ const actorOf = (req: Request): Actor => {
   const auth = (req as AuthedRequest).auth!;
   return { userId: auth.userId, businessId: auth.businessId, ip: req.ip };
 };
+/** Posisi awal halaman riwayat; nilai aneh dianggap 0. */
+const parseOffset = (v?: string) => Math.min(Math.max(Number.parseInt(v ?? '0', 10) || 0, 0), 100_000);
 const parseRange = (query: Record<string, unknown>): ScheduleRange => {
   const r = scheduleRangeSchema.safeParse(query);
   if (!r.success) throw appError(400, 'VALIDATION_ERROR', r.error.issues[0]?.message ?? 'Parameter tidak valid.');
@@ -67,8 +69,8 @@ export class ScheduleController {
   }
 
   @Get('cashiers/:id/shifts')
-  cashierShifts(@Param('id') id: string, @Req() req: Request) {
-    return this.schedule.cashierShifts(actorOf(req), id);
+  cashierShifts(@Param('id') id: string, @Query('offset') offset: string | undefined, @Req() req: Request) {
+    return this.schedule.cashierShifts(actorOf(req), id, parseOffset(offset));
   }
 
   @Put('cashiers/:id/photo')

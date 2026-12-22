@@ -17,9 +17,15 @@ export interface CashierOverview {
   lastShift: { openedAt: string; closedAt: string | null; status: 'OPEN' | 'CLOSED'; closeType: 'MANUAL' | 'AUTO' } | null;
   pendingReview: number; transactionCount: number; photo: string | null; resetRequestedAt: string | null;
 }
+type ReviewStatus = 'NOT_REVIEWED' | 'REVIEWED' | 'RESOLVED';
+/** Hitungan satu kas/rekening saat buka atau tutup shift. */
+export interface ShiftCountLine { name: string; expected: number; actual: number; variance: number; note: string | null }
 export interface CashierShift {
-  id: string; openedAt: string; closedAt: string | null; status: 'OPEN' | 'CLOSED'; closeType: 'MANUAL' | 'AUTO';
-  hasVariance: boolean; reviewStatus: 'NOT_REVIEWED' | 'REVIEWED' | 'RESOLVED'; openingCash: number; variance: number | null;
+  id: string; openedAt: string; closedAt: string | null; status: 'OPEN' | 'CLOSED'; closeType: 'MANUAL' | 'AUTO'; openingCash: number;
+  /** Saat tutup shift. */
+  hasVariance: boolean; reviewStatus: ReviewStatus; variance: number | null; closing: ShiftCountLine[] | null;
+  /** Saat buka shift; null untuk shift sebelum kasir menghitung sendiri. */
+  hasOpeningVariance: boolean; openingReviewStatus: ReviewStatus; openingVariance: number | null; opening: ShiftCountLine[] | null;
 }
 export const KIND_LABEL: Record<DayOffKind, string> = { LIBUR: 'Libur', CUTI: 'Cuti', SAKIT: 'Sakit', IZIN: 'Izin' };
 export interface AttendanceSummary { cashierUserId: string; cashierName: string; scheduled: number; present: number; late: number; absent: number; totalLateMinutes: number }
@@ -31,7 +37,7 @@ export const scheduleApi = {
     apiJson<ShiftTemplate>(`/owner/shift-templates/${id}`, { method: 'PATCH', body: b }),
   setPhoto: (cashierId: string, image: string) => apiJson<{ id: string }>(`/owner/cashiers/${cashierId}/photo`, { method: 'PUT', body: { image } }),
   deletePhoto: (cashierId: string) => apiJson<{ id: string }>(`/owner/cashiers/${cashierId}/photo`, { method: 'DELETE' }),
-  cashierShifts: (cashierId: string) => apiJson<{ shifts: CashierShift[] }>(`/owner/cashiers/${cashierId}/shifts`),
+  cashierShifts: (cashierId: string, offset = 0) => apiJson<{ hasMore: boolean; shifts: CashierShift[] }>(`/owner/cashiers/${cashierId}/shifts?offset=${offset}`),
   cashiersOverview: () => apiJson<{ today: string; cashiers: CashierOverview[] }>('/owner/cashiers-overview'),
   schedule: (from: string, to: string, cashierUserId?: string) =>
     apiJson<{ assignments: Assignment[] }>(`/owner/schedule?from=${from}&to=${to}${cashierUserId ? `&cashierUserId=${cashierUserId}` : ''}`),

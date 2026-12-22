@@ -172,6 +172,8 @@ export interface VarianceHistoryEntry {
   /** Null bila dilakukan sistem (shift ditutup otomatis). */
   actorName: string | null;
   note: string | null;
+  /** Selisih bertanda pada kejadian ini. */
+  amount?: number;
 }
 
 export type VariancePhase = 'OPENING' | 'CLOSING';
@@ -200,6 +202,8 @@ export interface OwnerActionItem {
   shiftId?: string;
   /** Selisih ditemukan saat buka shift (OPENING) atau saat tutup shift (CLOSING). */
   phase?: VariancePhase;
+  /** Hitung ulang laci yang belum selesai untuk selisih ini. */
+  recountStatus?: 'REQUESTED' | 'PENDING_REVIEW';
   varianceDetail?: string;
   cashierNote?: string;
   reviewNote?: string;

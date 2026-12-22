@@ -1,6 +1,8 @@
 import type { Queryable } from '../database/database.service.js';
 
-export type ShiftVarianceEvent = 'DETECTED' | 'MONITORING' | 'CONFIRMED_CASHIER' | 'NOT_CASHIER_FAULT';
+export type ShiftVarianceEvent =
+  | 'DETECTED' | 'MONITORING' | 'CONFIRMED_CASHIER' | 'NOT_CASHIER_FAULT'
+  | 'RECOUNT_REQUESTED' | 'RECOUNT_CANCELLED' | 'RECOUNT_MATCHED' | 'RECOUNT_DIFFERENT' | 'RECOUNT_APPLIED' | 'RECOUNT_DISMISSED';
 export type ReconVarianceEvent = 'DETECTED' | 'APPROVED' | 'DISMISSED';
 
 export interface VarianceEventInput {

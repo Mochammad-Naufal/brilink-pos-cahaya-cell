@@ -61,6 +61,14 @@ export class OwnerController {
   attention(@Query() query: Record<string, unknown>, @Req() req: Request) {
     return this.owner.attention(actorOf(req), parseRange(query).outletId ?? null);
   }
+  @Get('cashiers/:id/record')
+  cashierRecord(@Param('id') id: string, @Query() query: Record<string, unknown>, @Req() req: Request) {
+    return this.owner.cashierRecord(actorOf(req), id, parseRange(query));
+  }
+  @Get('cashiers/:id/variances')
+  cashierVariances(@Param('id') id: string, @Query('offset') offset: string | undefined, @Req() req: Request) {
+    return this.owner.cashierVariances(actorOf(req), id, Math.min(Math.max(Number.parseInt(offset ?? '0', 10) || 0, 0), 100_000));
+  }
   /** Tinjauan selisih yang ditemukan saat buka shift. */
   @Patch('shifts/:id/opening-review')
   @HttpCode(200)
