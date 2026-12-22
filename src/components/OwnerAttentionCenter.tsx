@@ -7,22 +7,13 @@ import {
   ChevronRight, 
   Info,
   X, 
-  Banknote, 
-  Receipt, 
-  FileEdit, 
   UserCheck, 
   Percent, 
-  Wallet, 
-  Hourglass, 
   Eye, 
-  Check, 
   ExternalLink, 
   ShieldCheck, 
   AlertCircle,
   Sparkles,
-  Lightbulb,
-  TrendingUp,
-  ArrowRight,
   ArrowLeft,
   Filter
 } from 'lucide-react';
@@ -30,7 +21,6 @@ import {
   OwnerActionItem, 
   OwnerMonitoringItem, 
   OwnerActionType, 
-  OwnerActionStatus, 
   OwnerMonitoringType,
 } from '../types/dashboard';
 import { formatIDR } from '../utils/format';
@@ -68,7 +58,7 @@ export const OwnerAttentionCenter: React.FC<OwnerAttentionCenterProps> = ({
   onNavigate
 }) => {
   // Backend saat ini hanya mengirim tindakan jenis selisih kas, dan keputusannya dibuat di modal Tinjau (VarianceReviewModal).
-  const onActionUpdate = (id: string, _status?: OwnerActionStatus, _note?: string) => {
+  const onActionUpdate = (id: string) => {
     const found = actionItems.find((a) => a.id === id);
     if (found?.type === 'cash_variance') onReviewVariance(found);
   };
@@ -273,16 +263,8 @@ export const OwnerAttentionCenter: React.FC<OwnerAttentionCenterProps> = ({
         <ActionDetailModal
           item={selectedActionItem}
           onClose={() => setSelectedActionItem(null)}
-          onApprove={(note) => {
-            onActionUpdate(selectedActionItem.id, 'approved', note);
-            setSelectedActionItem(null);
-          }}
-          onReject={(note) => {
-            onActionUpdate(selectedActionItem.id, 'rejected', note);
-            setSelectedActionItem(null);
-          }}
-          onInvestigate={(note) => {
-            onActionUpdate(selectedActionItem.id, 'investigated', note);
+          onInvestigate={() => {
+            onActionUpdate(selectedActionItem.id);
             setSelectedActionItem(null);
           }}
           onNavigate={(page, payload) => {
@@ -376,9 +358,6 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({ item, onOpenDetail }) =
   }[item.severity];
 
   const typeConfig: Record<OwnerActionType, { label: string; icon: React.ElementType }> = {
-    modal_request: { label: 'Modal Kasir', icon: Banknote },
-    expense_request: { label: 'Pengeluaran', icon: Receipt },
-    tx_correction: { label: 'Koreksi Tx', icon: FileEdit },
     cash_variance: { label: 'Selisih Kas', icon: AlertTriangle }
   };
 
@@ -418,17 +397,12 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({ item, onOpenDetail }) =
           {item.title}
         </h4>
 
-        {item.requestedAmount !== undefined && (
-          <span className="text-xs sm:text-[13px] font-extrabold text-rose-600 tabular-nums whitespace-nowrap shrink-0">
-            {formatIDR(item.requestedAmount)}
-          </span>
-        )}
         {item.variance !== undefined && item.closeType !== 'AUTO' && (
           <span className="text-xs sm:text-[13px] font-extrabold text-rose-600 tabular-nums whitespace-nowrap shrink-0">
             {formatIDR(item.variance)}
           </span>
         )}
-        {item.requestedAmount === undefined && item.variance === undefined && item.amount !== undefined && (
+        {item.variance === undefined && item.amount !== undefined && (
           <span className="text-xs sm:text-[13px] font-extrabold text-[#001E36] tabular-nums whitespace-nowrap shrink-0">
             {formatIDR(item.amount)}
           </span>
@@ -472,10 +446,7 @@ interface MonitoringItemRowProps {
 const MonitoringItemRow: React.FC<MonitoringItemRowProps> = ({ item, onOpenDetail }) => {
   const typeConfig: Record<OwnerMonitoringType, { icon: React.ElementType; iconColor: string; bgColor: string }> = {
     special_fee_tx: { icon: Percent, iconColor: 'text-[#00529C]', bgColor: 'bg-blue-50' },
-    shift_status: { icon: UserCheck, iconColor: 'text-amber-600', bgColor: 'bg-amber-50' },
-    low_cash_drawer: { icon: Wallet, iconColor: 'text-orange-600', bgColor: 'bg-orange-50' },
-    pending_tx: { icon: Hourglass, iconColor: 'text-amber-600', bgColor: 'bg-amber-50' },
-    shift_handover: { icon: Clock, iconColor: 'text-[#00529C]', bgColor: 'bg-blue-50' }
+    shift_status: { icon: UserCheck, iconColor: 'text-amber-600', bgColor: 'bg-amber-50' }
   };
 
   const conf = typeConfig[item.type] || { icon: Eye, iconColor: 'text-slate-600', bgColor: 'bg-slate-100' };
@@ -484,19 +455,11 @@ const MonitoringItemRow: React.FC<MonitoringItemRowProps> = ({ item, onOpenDetai
   // Ringkasan 1 baris yang informatif dan ringkas
   const getSummary = () => {
     if (item.type === 'special_fee_tx') {
-      return '3 Transaksi tarif khusus · Selisih Rp 7.500';
+      const jumlah = item.count ?? item.specialFeeList?.length ?? 0;
+      return `${jumlah} transaksi hari ini · Selisih dari tarif ${formatIDR(item.amount ?? 0)}`;
     }
     if (item.type === 'shift_status' && item.shiftInfo) {
       return `Kasir ${item.shiftInfo.cashierName} · ${item.shiftInfo.custodyStatus}`;
-    }
-    if (item.type === 'shift_handover') {
-      return 'Kasir Rian → Ahmad Zaki · Menunggu Konfirmasi Kasir Baru';
-    }
-    if (item.type === 'low_cash_drawer') {
-      return `Sisa kas fisik mendekati batas min ${formatIDR(item.thresholdMin || 2000000)}`;
-    }
-    if (item.type === 'pending_tx' && item.pendingTxInfo) {
-      return `${item.pendingTxInfo.serviceName} · Menunggu ${item.pendingTxInfo.waitingMinutes} menit`;
     }
     return item.description;
   };
@@ -556,9 +519,7 @@ interface ActionDetailContentProps {
   item: EnrichedOwnerActionItem;
   onClose: () => void;
   onBackToList?: () => void;
-  onApprove: (note: string) => void;
-  onReject: (note: string) => void;
-  onInvestigate: (note: string) => void;
+  onInvestigate: () => void;
   onNavigate: (page: string, payload?: Record<string, string | number | boolean>) => void;
 }
 
@@ -566,14 +527,9 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
   item,
   onClose,
   onBackToList,
-  onApprove,
-  onReject,
   onInvestigate,
   onNavigate
 }) => {
-  const [note, setNote] = useState('');
-  const [isConfirmingReject, setIsConfirmingReject] = useState(false);
-
   // Ambil evaluasi urgensi sistem
   const evaluation = item.evaluation || evaluateActionPriority(item);
 
@@ -594,11 +550,6 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
       bannerBg: 'bg-slate-50 border-slate-200'
     }
   }[evaluation.severity];
-
-  const isDecisionType = 
-    item.type === 'modal_request' || 
-    item.type === 'expense_request' || 
-    item.type === 'tx_correction';
 
   return (
     <div className="flex flex-col h-full max-h-[92vh]">
@@ -683,30 +634,6 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
             </p>
           </div>
 
-          {/* Rincian Tambahan Jika Terkait Kondisi Saldo Kas Laci */}
-          {evaluation.factors?.currentCash !== undefined && evaluation.factors?.thresholdMin !== undefined && (
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-inherit/60 text-center">
-              <div className="bg-white p-2 rounded-xl border border-slate-200">
-                <span className="text-[9.5px] font-bold text-slate-400 uppercase block">Saldo Laci Kasir</span>
-                <span className="text-xs sm:text-sm font-extrabold text-slate-800 tabular-nums">
-                  {formatIDR(evaluation.factors.currentCash)}
-                </span>
-              </div>
-              <div className="bg-white p-2 rounded-xl border border-slate-200">
-                <span className="text-[9.5px] font-bold text-slate-400 uppercase block">Batas Minimum Outlet</span>
-                <span className="text-xs sm:text-sm font-extrabold text-[#00529C] tabular-nums">
-                  {formatIDR(evaluation.factors.thresholdMin)}
-                </span>
-              </div>
-              <div className="bg-rose-100 p-2 rounded-xl border border-rose-300">
-                <span className="text-[9.5px] font-bold text-rose-800 uppercase block">Defisit ke Batas Min</span>
-                <span className="text-xs sm:text-sm font-extrabold text-rose-700 tabular-nums">
-                  {formatIDR(evaluation.factors.cashDeficit ?? 0)}
-                </span>
-              </div>
-            </div>
-          )}
-
           {/* Rincian Tambahan Jika Terkait Selisih Kas Tutup Shift */}
           {evaluation.factors?.varianceAmount !== undefined && (
             <div className="flex items-center justify-between text-xs pt-1 border-t border-inherit/60 text-slate-700">
@@ -717,15 +644,6 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
             </div>
           )}
 
-          {/* Rincian Tambahan Jika Terkait Koreksi Finansial Transaksi */}
-          {evaluation.factors?.correctionDelta !== undefined && (
-            <div className="flex items-center justify-between text-xs pt-1 border-t border-inherit/60 text-slate-700">
-              <span className="font-medium">Selisih Koreksi Transaksi:</span>
-              <span className="font-extrabold text-[#00529C] tabular-nums">
-                {formatIDR(evaluation.factors.correctionDelta)}
-              </span>
-            </div>
-          )}
         </div>
 
         {/* Box 1: Informasi Kasir & Outlet */}
@@ -752,102 +670,6 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
         </div>
 
         {/* Box 2: Rincian Kasus Spesifik */}
-        {item.type === 'modal_request' && (
-          <div className="space-y-3">
-            <div className="p-4 rounded-2xl bg-gradient-to-br from-rose-50 to-orange-50 border border-rose-200/80">
-              <span className="text-xs font-bold text-rose-800 block">Nominal Tambahan Modal yang Diajukan</span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-rose-600 tabular-nums mt-1">
-                {formatIDR(item.requestedAmount || 0)}
-              </div>
-              <div className="mt-2.5 pt-2.5 border-t border-rose-200/60 flex items-center justify-between text-xs text-rose-900">
-                <span>Sisa Saldo Kas Laci Kasir Saat Ini:</span>
-                <span className="font-extrabold tabular-nums">{formatIDR(item.systemCash || 850000)}</span>
-              </div>
-            </div>
-
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2">
-              <h5 className="font-bold text-[#001E36] flex items-center gap-1.5">
-                <Banknote className="w-4 h-4 text-[#00529C] shrink-0" />
-                <span>Alasan Kasir & Analisis Kebutuhan</span>
-              </h5>
-              <p className="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                "{item.cashierNote || item.reason}"
-              </p>
-              <div className="text-[11px] text-slate-500 space-y-1 pt-1">
-                <p>• Rekomendasi Sumber Dana: <strong>BritAma Bisnis Operasional</strong> (Kas Digital)</p>
-                <p>• Setelah disetujui, kas laci kasir akan bertambah dan dicatat pada mutasi kas masuk modal.</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {item.type === 'expense_request' && (
-          <div className="space-y-3">
-            <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-200">
-              <span className="text-xs font-bold text-orange-800 block">Nominal Pengeluaran Kas Laci</span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-orange-600 tabular-nums mt-1">
-                {formatIDR(item.requestedAmount || 0)}
-              </div>
-              <div className="mt-2 text-xs text-orange-900">
-                Kategori Biaya: <strong>{item.expenseCategory || 'Operasional Toko'}</strong>
-              </div>
-            </div>
-
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2">
-              <h5 className="font-bold text-[#001E36] flex items-center gap-1.5">
-                <Receipt className="w-4 h-4 text-[#00529C] shrink-0" />
-                <span>Keterangan Pembelian</span>
-              </h5>
-              <p className="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                "{item.reason}"
-              </p>
-              <p className="text-[11px] text-slate-500">
-                Uang tunai akan dikeluarkan langsung dari laci kasir dan mengurangi saldo kas fisik yang dipertanggungjawabkan saat rekonsiliasi.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {item.type === 'tx_correction' && (
-          <div className="space-y-3">
-            <div className="bg-amber-50/60 p-4 rounded-2xl border border-amber-200">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-amber-900">Transaksi Terkait: {item.originalTxRef}</span>
-                <span className="text-xs font-semibold text-slate-600">{item.serviceName}</span>
-              </div>
-              
-              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-amber-200/80">
-                <div className="bg-white p-2.5 rounded-xl border border-amber-200">
-                  <span className="text-[10px] text-slate-500 block uppercase font-bold">Tercatat di Sistem</span>
-                  <span className="text-sm sm:text-base font-extrabold text-slate-800 tabular-nums line-through">
-                    {formatIDR(item.amount || 0)}
-                  </span>
-                </div>
-                <div className="bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
-                  <span className="text-[10px] text-emerald-700 block uppercase font-bold">Koreksi Diajukan</span>
-                  <span className="text-sm sm:text-base font-extrabold text-emerald-700 tabular-nums">
-                    {formatIDR(item.requestedAmount || 0)}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2">
-              <h5 className="font-bold text-[#001E36] flex items-center gap-1.5">
-                <FileEdit className="w-4 h-4 text-[#00529C] shrink-0" />
-                <span>Alasan Kesalahan Input & Usulan Koreksi</span>
-              </h5>
-              <p className="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                "{item.reason}"
-              </p>
-              <div className="text-[11px] text-slate-500 space-y-1">
-                <p>• Nama Nasabah: <strong>{item.customerName || 'Pelanggan Tunai'}</strong></p>
-                <p>• {item.proposedCorrection}</p>
-              </div>
-            </div>
-          </div>
-        )}
-
         {item.type === 'cash_variance' && item.closeType === 'AUTO' && (
           <div className="space-y-3">
             <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1.5">
@@ -901,43 +723,6 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
           </div>
         )}
 
-        {/* Form Catatan / Instruksi Owner (selisih kas memakai catatan di modal Tinjau) */}
-        {item.type !== 'cash_variance' && <div className="pt-2">
-          <label className="text-xs font-bold text-[#001E36] mb-1.5 block">
-            Catatan / Instruksi Owner (Opsional)
-          </label>
-          <textarea
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Tambahkan catatan tindak lanjut atau alasan keputusan..."
-            rows={2}
-            className="w-full text-xs p-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00529C]/30 focus:border-[#00529C] transition-all resize-none"
-          />
-        </div>}
-
-        {/* Konfirmasi Penolakan jika dipilih */}
-        {isConfirmingReject && (
-          <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between gap-3">
-            <span>Yakin ingin menolak permintaan ini? Kasir akan menerima pemberitahuan.</span>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsConfirmingReject(false)}
-                className="px-2.5 py-1 text-slate-600 font-bold hover:underline"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={() => onReject(note)}
-                className="px-3 py-1 bg-rose-600 text-white font-bold rounded-lg shadow-2xs hover:bg-rose-700"
-              >
-                Ya, Tolak
-              </button>
-            </div>
-          </div>
-        )}
-
       </div>
 
       {/* Modal Footer: Navigasi Halaman Sumber & Tombol Aksi */}
@@ -955,46 +740,22 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
 
         {/* Tombol Keputusan / Tindakan */}
         <div className="flex items-center gap-2.5 ml-auto">
-          {isDecisionType ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setIsConfirmingReject(true)}
-                disabled={isConfirmingReject}
-                className="px-4 py-2 rounded-xl border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold text-xs transition-colors cursor-pointer"
-              >
-                Tolak
-              </button>
+          <button
+            type="button"
+            onClick={onInvestigate}
+            className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 font-bold text-xs transition-colors cursor-pointer"
+          >
+            Tinjau selisih
+          </button>
 
-              <button
-                type="button"
-                onClick={() => onApprove(note)}
-                className="px-5 py-2 rounded-xl bg-[#001E36] hover:bg-[#002b4d] text-white font-bold text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <Check className="w-4 h-4 shrink-0 text-emerald-400" />
-                <span>Setujui Permintaan</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => onInvestigate(note)}
-                className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 font-bold text-xs transition-colors cursor-pointer"
-              >
-                {item.type === 'cash_variance' ? 'Tinjau selisih' : 'Tandai Telah Diperiksa'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate(item.targetNavigation || 'reports', item.contextPayload)}
-                className="px-5 py-2 rounded-xl bg-[#00529C] hover:bg-[#00417d] text-white font-bold text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <Eye className="w-4 h-4 shrink-0" />
-                <span>{getSourceNavigationLabel(item.targetNavigation)}</span>
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={() => onNavigate(item.targetNavigation || 'reports', item.contextPayload)}
+            className="px-5 py-2 rounded-xl bg-[#00529C] hover:bg-[#00417d] text-white font-bold text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+          >
+            <Eye className="w-4 h-4 shrink-0" />
+            <span>{getSourceNavigationLabel(item.targetNavigation)}</span>
+          </button>
         </div>
       </div>
     </div>
@@ -1008,17 +769,13 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
 interface ActionDetailModalProps {
   item: EnrichedOwnerActionItem;
   onClose: () => void;
-  onApprove: (note: string) => void;
-  onReject: (note: string) => void;
-  onInvestigate: (note: string) => void;
+  onInvestigate: () => void;
   onNavigate: (page: string, payload?: Record<string, string | number | boolean>) => void;
 }
 
 const ActionDetailModal: React.FC<ActionDetailModalProps> = ({
   item,
   onClose,
-  onApprove,
-  onReject,
   onInvestigate,
   onNavigate
 }) => {
@@ -1031,8 +788,6 @@ const ActionDetailModal: React.FC<ActionDetailModalProps> = ({
         <ActionDetailContent
           item={item}
           onClose={onClose}
-          onApprove={onApprove}
-          onReject={onReject}
           onInvestigate={onInvestigate}
           onNavigate={onNavigate}
         />
@@ -1050,7 +805,7 @@ const ActionDetailModal: React.FC<ActionDetailModalProps> = ({
 interface ActionsListModalProps {
   actionItems: EnrichedOwnerActionItem[];
   onClose: () => void;
-  onActionUpdate: (id: string, status: OwnerActionStatus, note?: string) => void;
+  onActionUpdate: (id: string) => void;
   onNavigate: (page: string, payload?: Record<string, string | number | boolean>) => void;
 }
 
@@ -1083,9 +838,6 @@ const ActionsListModal: React.FC<ActionsListModalProps> = ({
   }, [actionItems]);
 
   const typeConfig: Record<OwnerActionType, { label: string; icon: React.ElementType }> = {
-    modal_request: { label: 'Modal Kasir', icon: Banknote },
-    expense_request: { label: 'Pengeluaran', icon: Receipt },
-    tx_correction: { label: 'Koreksi Tx', icon: FileEdit },
     cash_variance: { label: 'Selisih Kas', icon: AlertTriangle }
   };
 
@@ -1101,16 +853,8 @@ const ActionsListModal: React.FC<ActionsListModalProps> = ({
             item={selectedDetailItem}
             onClose={onClose}
             onBackToList={() => setSelectedDetailItem(null)}
-            onApprove={(note) => {
-              onActionUpdate(selectedDetailItem.id, 'approved', note);
-              setSelectedDetailItem(null);
-            }}
-            onReject={(note) => {
-              onActionUpdate(selectedDetailItem.id, 'rejected', note);
-              setSelectedDetailItem(null);
-            }}
-            onInvestigate={(note) => {
-              onActionUpdate(selectedDetailItem.id, 'investigated', note);
+            onInvestigate={() => {
+              onActionUpdate(selectedDetailItem.id);
               setSelectedDetailItem(null);
             }}
             onNavigate={(page, payload) => {
@@ -1170,7 +914,7 @@ const ActionsListModal: React.FC<ActionsListModalProps> = ({
                 >
                   Semua ({categoryCounts.all})
                 </button>
-                {(['modal_request', 'expense_request', 'tx_correction', 'cash_variance'] as OwnerActionType[]).map((cat) => {
+                {(['cash_variance'] as OwnerActionType[]).map((cat) => {
                   const conf = typeConfig[cat];
                   const count = categoryCounts[cat] || 0;
                   if (count === 0) return null;
@@ -1272,17 +1016,12 @@ const ActionsListModal: React.FC<ActionsListModalProps> = ({
                       </div>
 
                       <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-1.5 shrink-0 pt-1.5 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-                        {item.requestedAmount !== undefined && (
-                          <span className="text-xs sm:text-sm font-extrabold text-rose-600 tabular-nums">
-                            {formatIDR(item.requestedAmount)}
-                          </span>
-                        )}
                         {item.variance !== undefined && item.closeType !== 'AUTO' && (
                           <span className="text-xs sm:text-sm font-extrabold text-rose-600 tabular-nums">
                             {formatIDR(item.variance)}
                           </span>
                         )}
-                        {item.requestedAmount === undefined && item.variance === undefined && item.amount !== undefined && (
+                        {item.variance === undefined && item.amount !== undefined && (
                           <span className="text-xs sm:text-sm font-extrabold text-[#001E36] tabular-nums">
                             {formatIDR(item.amount)}
                           </span>
@@ -1378,7 +1117,7 @@ const MonitoringDetailModal: React.FC<MonitoringDetailModalProps> = ({
               <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-2xl flex items-start gap-2.5">
                 <Sparkles className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
                 <p className="text-xs text-blue-900 leading-relaxed">
-                  <strong>Pemberitahuan Transparansi:</strong> Transaksi fee khusus bukan merupakan pelanggaran, melainkan fasilitas kasir untuk fleksibilitas tarif (misal: binaan UMKM, promo lokal). Rincian disajikan agar Owner dapat memantau pergeseran estimasi fee.
+                  Fee khusus bukan pelanggaran. Kasir boleh memakainya asalkan menulis alasan. Daftar ini membantu Owner memantau selisihnya dari tarif biasa.
                 </p>
               </div>
 
@@ -1415,7 +1154,7 @@ const MonitoringDetailModal: React.FC<MonitoringDetailModalProps> = ({
               <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-2xl flex items-start gap-2.5">
                 <UserCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                 <p className="text-xs text-amber-900 leading-relaxed">
-                  <strong>Aturan Tanggung Jawab Fisik Laci:</strong> Kasir terakhir tetap bertanggung jawab penuh atas uang fisik dalam lacinya hingga serah terima selesai diverifikasi secara resmi oleh kasir pengganti.
+                  <strong>Aturan Tanggung Jawab Fisik Laci:</strong> Kasir bertanggung jawab atas uang fisik di lacinya sampai shift ditutup dan uangnya dihitung.
                 </p>
               </div>
 
@@ -1424,7 +1163,7 @@ const MonitoringDetailModal: React.FC<MonitoringDetailModalProps> = ({
                   <div>
                     <span className="text-[10px] font-bold text-slate-400 uppercase block">Penanggung Jawab Laci</span>
                     <span className="text-base font-extrabold text-[#001E36]">{item.shiftInfo.cashierName}</span>
-                    <span className="text-xs text-slate-500">Shift Pagi • Check-in {item.shiftInfo.checkInTime}</span>
+                    <span className="text-xs text-slate-500">{item.shiftInfo.shiftName}, dibuka {item.shiftInfo.checkInTime}</span>
                   </div>
                   <div className="text-right">
                     <span className="text-[10px] font-bold text-slate-400 uppercase block">Saldo Dalam Laci</span>
@@ -1438,86 +1177,6 @@ const MonitoringDetailModal: React.FC<MonitoringDetailModalProps> = ({
                   <span>Status Penitipan Kas:</span>
                   <span className="font-bold text-amber-700">{item.shiftInfo.custodyStatus}</span>
                 </div>
-              </div>
-            </div>
-          )}
-
-          {/* Serah Terima Shift Normal (Requirement 7) */}
-          {item.type === 'shift_handover' && (
-            <div className="space-y-3">
-              <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-2xl flex items-start gap-2.5">
-                <Clock className="w-4 h-4 text-[#00529C] shrink-0 mt-0.5" />
-                <p className="text-xs text-blue-900 leading-relaxed">
-                  <strong>Prosedur Serah Terima Kasir Normal:</strong> Serah terima shift kasir merupakan prosedur rutin antara dua pihak (kasir lama dan kasir pengganti) tanpa memerlukan persetujuan Owner. Informasi ini ditampilkan untuk transparansi pengawasan operasional.
-                </p>
-              </div>
-
-              <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Status Pergantian Shift</span>
-                    <span className="text-base font-extrabold text-[#001E36]">{item.title}</span>
-                    <span className="text-xs text-slate-500">{item.description}</span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Saldo Laci Diserahkan</span>
-                    <span className="text-base font-extrabold text-[#001E36] tabular-nums">
-                      {formatIDR(item.amount || 0)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl">
-                  <span>Status Verifikasi:</span>
-                  <span className="font-bold text-amber-700">Kasir baru sedang menghitung fisik laci</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {item.type === 'low_cash_drawer' && (
-            <div className="space-y-3">
-              <div className="p-4 bg-orange-50 border border-orange-200 rounded-2xl text-center space-y-1">
-                <span className="text-xs font-bold text-orange-800">Sisa Uang Fisik Kas Laci</span>
-                <div className="text-3xl font-extrabold text-orange-600 tabular-nums">
-                  {formatIDR(item.amount || 0)}
-                </div>
-                <p className="text-xs text-orange-800">
-                  Batas Minimum Operasional Outlet: <strong>{formatIDR(item.thresholdMin || 2000000)}</strong>
-                </p>
-              </div>
-
-              <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2">
-                <h5 className="font-bold text-[#001E36]">Tindakan yang Disarankan</h5>
-                <p className="text-xs text-slate-600">
-                  Ketersediaan uang kas fisik di laci telah mendekati batas minimum operasional. Jika banyak nasabah melakukan penarikan tunai, kasir berpotensi kehabisan uang tunai. Owner disarankan melakukan injeksi kas atau menyetujui permintaan modal kasir.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {item.type === 'pending_tx' && item.pendingTxInfo && (
-            <div className="space-y-3">
-              <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl">
-                <div className="flex items-center justify-between text-xs font-bold text-amber-900 mb-2">
-                  <span>{item.pendingTxInfo.refNumber}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-amber-200 text-amber-800 text-[10px]">
-                    Menunggu {item.pendingTxInfo.waitingMinutes} Menit
-                  </span>
-                </div>
-                <div className="text-2xl font-extrabold text-amber-900 tabular-nums">
-                  {formatIDR(item.pendingTxInfo.amount)}
-                </div>
-                <p className="text-xs text-amber-800 mt-1">
-                  Layanan: {item.pendingTxInfo.serviceName} • Nasabah: {item.pendingTxInfo.customerName}
-                </p>
-              </div>
-
-              <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2">
-                <h5 className="font-bold text-[#001E36]">Status Pembayaran</h5>
-                <p className="text-xs text-slate-600">
-                  Uang tunai dari nasabah telah diserahkan dan tercatat di laci kasir {item.pendingTxInfo.cashierName}. Tiket transaksi masih menggantung di jaringan biller. Silakan periksa status transaksi di halaman transaksi untuk memeriksa tombol sinkronisasi host.
-                </p>
               </div>
             </div>
           )}
@@ -1555,9 +1214,6 @@ const MonitoringDetailModal: React.FC<MonitoringDetailModalProps> = ({
 // Menampilkan seluruh kategori pemantauan operasional secara lengkap:
 // 1. Transaksi dengan Fee Khusus
 // 2. Status Tanggung Jawab Laci Kasir
-// 3. Saldo Laci Mendekati Batas Minimum
-// 4. Transaksi Menunggu Penyelesaian
-// 5. Serah Terima Shift Antar-Kasir (Requirement 7)
 // =====================================================================
 
 interface MonitoringListModalProps {
@@ -1589,7 +1245,7 @@ const MonitoringListModal: React.FC<MonitoringListModalProps> = ({
                   Pusat Pemantauan Operasional
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 whitespace-nowrap">
-                  {monitoringItems.length} Kategori Aktif
+                  {monitoringItems.length} Pantauan
                 </span>
               </div>
               <h3 className="text-base font-extrabold text-[#001E36] truncate">
@@ -1622,8 +1278,8 @@ const MonitoringListModal: React.FC<MonitoringListModalProps> = ({
                       <Percent className="w-3.5 h-3.5" />
                     </div>
                     <div>
-                      <h4 className="font-extrabold text-[#001E36] text-sm">1. Transaksi dengan Fee Khusus</h4>
-                      <p className="text-[11px] text-slate-500">{item.count || 3} transaksi teridentifikasi tarif khusus hari ini</p>
+                      <h4 className="font-extrabold text-[#001E36] text-sm">Transaksi dengan Fee Khusus</h4>
+                      <p className="text-[11px] text-slate-500">{item.count ?? item.specialFeeList?.length ?? 0} transaksi dengan tarif khusus hari ini</p>
                     </div>
                   </div>
                   <button
@@ -1658,7 +1314,8 @@ const MonitoringListModal: React.FC<MonitoringListModalProps> = ({
 
           {/* Kategori 2: Status Tanggung Jawab Laci Kasir */}
           {(() => {
-            const item = monitoringItems.find(m => m.type === 'shift_status');
+            const shifts = monitoringItems.filter(m => m.type === 'shift_status');
+            const item = shifts[0];
             if (!item) return null;
             return (
               <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 hover:border-slate-300 transition-colors">
@@ -1668,8 +1325,8 @@ const MonitoringListModal: React.FC<MonitoringListModalProps> = ({
                       <UserCheck className="w-3.5 h-3.5" />
                     </div>
                     <div>
-                      <h4 className="font-extrabold text-[#001E36] text-sm">2. Status Tanggung Jawab Laci Kasir</h4>
-                      <p className="text-[11px] text-slate-500">Integritas uang fisik kasir hingga serah terima resmi</p>
+                      <h4 className="font-extrabold text-[#001E36] text-sm">Status Tanggung Jawab Laci Kasir</h4>
+                      <p className="text-[11px] text-slate-500">Kasir yang sedang memegang laci</p>
                     </div>
                   </div>
                   <button
@@ -1681,153 +1338,25 @@ const MonitoringListModal: React.FC<MonitoringListModalProps> = ({
                   </button>
                 </div>
 
-                <div className="p-3 bg-amber-50/60 border border-amber-200/80 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                {shifts.map((shift) => (
+                <div key={shift.id} className="p-3 bg-amber-50/60 border border-amber-200/80 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <span className="text-[10px] font-bold text-amber-900 uppercase block">Penanggung Jawab Laci Saat Ini</span>
-                    <span className="text-sm font-extrabold text-[#001E36]">{item.shiftInfo?.cashierName || item.cashierName}</span>
-                    <span className="text-xs text-slate-600 block">Shift Pagi • Status: {item.shiftInfo?.custodyStatus}</span>
+                    <span className="text-sm font-extrabold text-[#001E36]">{shift.shiftInfo?.cashierName || shift.cashierName}</span>
+                    <span className="text-xs text-slate-600 block">{shift.shiftInfo?.shiftName}, dibuka {shift.shiftInfo?.checkInTime}</span>
                   </div>
                   <div className="text-left sm:text-right">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Total Saldo Fisik Laci</span>
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Saldo Laci</span>
                     <span className="text-base font-extrabold text-[#001E36] tabular-nums">
-                      {formatIDR(item.shiftInfo?.cashDrawerAmount || item.amount || 0)}
+                      {formatIDR(shift.shiftInfo?.cashDrawerAmount ?? shift.amount ?? 0)}
                     </span>
                   </div>
                 </div>
+                ))}
               </div>
             );
           })()}
 
-          {/* Kategori 3: Saldo Laci Mendekati Batas Minimum */}
-          {(() => {
-            const item = monitoringItems.find(m => m.type === 'low_cash_drawer');
-            if (!item) return null;
-            return (
-              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 hover:border-slate-300 transition-colors">
-                <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
-                      <Wallet className="w-3.5 h-3.5" />
-                    </div>
-                    <div>
-                      <h4 className="font-extrabold text-[#001E36] text-sm">3. Saldo Laci Mendekati Batas Minimum</h4>
-                      <p className="text-[11px] text-slate-500">Peringatan likuiditas uang tunai fisik laci</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(item.targetNavigation || 'reports', item.contextPayload)}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-[#00529C] hover:underline cursor-pointer"
-                  >
-                    <span>{getSourceNavigationLabel(item.targetNavigation)}</span>
-                  </button>
-                </div>
-
-                <div className="p-3 bg-orange-50/60 border border-orange-200/80 rounded-xl flex items-center justify-between gap-3">
-                  <div>
-                    <span className="text-xs text-orange-900 font-medium">
-                      Sisa kas laci: <strong className="text-orange-700">{formatIDR(item.amount || 0)}</strong>
-                    </span>
-                    <span className="text-[11px] text-slate-500 block">
-                      Ambang batas aman minimum operasional outlet: {formatIDR(item.thresholdMin || 2000000)}
-                    </span>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-orange-100 text-orange-800 font-bold text-[10px] whitespace-nowrap">
-                    Perlu Tambahan Modal
-                  </span>
-                </div>
-              </div>
-            );
-          })()}
-
-          {/* Kategori 4: Transaksi Menunggu Penyelesaian */}
-          {(() => {
-            const item = monitoringItems.find(m => m.type === 'pending_tx');
-            if (!item) return null;
-            return (
-              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 hover:border-slate-300 transition-colors">
-                <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
-                      <Hourglass className="w-3.5 h-3.5" />
-                    </div>
-                    <div>
-                      <h4 className="font-extrabold text-[#001E36] text-sm">4. Transaksi Menunggu Penyelesaian</h4>
-                      <p className="text-[11px] text-slate-500">Transaksi menggantung di biller (&gt; 15 menit)</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(item.targetNavigation || 'transactions', item.contextPayload)}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-[#00529C] hover:underline cursor-pointer"
-                  >
-                    <span>{getSourceNavigationLabel(item.targetNavigation)}</span>
-                  </button>
-                </div>
-
-                <div className="p-3 bg-amber-50/60 border border-amber-200/80 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <span className="font-bold text-[#001E36]">{item.pendingTxInfo?.refNumber || 'TRX-20261011-0980'}</span>
-                    <span className="text-xs text-slate-600 block">
-                      {item.pendingTxInfo?.serviceName} • Nasabah: {item.pendingTxInfo?.customerName} • Kasir: {item.pendingTxInfo?.cashierName}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 self-end sm:self-auto">
-                    <span className="text-sm font-extrabold text-amber-900 tabular-nums">
-                      {formatIDR(item.pendingTxInfo?.amount || item.amount || 0)}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md bg-amber-200 text-amber-800 text-[10px] font-bold">
-                      {item.pendingTxInfo?.waitingMinutes || 18} Menit
-                    </span>
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-
-          {/* Kategori 5: Serah Terima Shift Antar-Kasir (Requirement 7) */}
-          {(() => {
-            const item = monitoringItems.find(m => m.type === 'shift_handover');
-            if (!item) return null;
-            return (
-              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 hover:border-slate-300 transition-colors">
-                <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-blue-50 text-[#00529C] flex items-center justify-center shrink-0">
-                      <Clock className="w-3.5 h-3.5" />
-                    </div>
-                    <div>
-                      <h4 className="font-extrabold text-[#001E36] text-sm">5. Serah Terima Shift Antar-Kasir</h4>
-                      <p className="text-[11px] text-slate-500">Prosedur pergantian shift kasir (menunggu konfirmasi kasir baru)</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(item.targetNavigation || 'cashiers', item.contextPayload)}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-[#00529C] hover:underline cursor-pointer"
-                  >
-                    <span>{getSourceNavigationLabel(item.targetNavigation)}</span>
-                  </button>
-                </div>
-
-                <div className="p-3 bg-blue-50/50 border border-blue-200/80 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Status Serah Terima Laci</span>
-                    <span className="text-sm font-extrabold text-[#001E36]">{item.title}</span>
-                    <span className="text-xs text-slate-600 block mt-0.5">{item.description}</span>
-                  </div>
-                  <div className="flex items-center gap-2 self-end sm:self-auto">
-                    <span className="text-base font-extrabold text-[#001E36] tabular-nums">
-                      {formatIDR(item.amount || 0)}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold">
-                      Menunggu Verifikasi
-                    </span>
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
 
         </div>
 

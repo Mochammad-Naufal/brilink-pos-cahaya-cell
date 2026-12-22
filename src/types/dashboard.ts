@@ -156,11 +156,8 @@ export interface AccountMutationRecord {
 // PUSAT PERHATIAN OWNER (OWNER ATTENTION CENTER)
 // ==========================================
 
-export type OwnerActionType = 
-  | 'modal_request' 
-  | 'expense_request' 
-  | 'tx_correction' 
-  | 'cash_variance';
+/** Hanya jenis yang benar-benar dikirim server (GET /owner/attention). */
+export type OwnerActionType = 'cash_variance';
 
 export type OwnerActionStatus = 'pending' | 'approved' | 'rejected' | 'investigated';
 
@@ -186,13 +183,7 @@ export interface OwnerActionItem {
   status: OwnerActionStatus;
   submittedAt: string;
   amount?: number;
-  requestedAmount?: number;
   reason?: string;
-  originalTxId?: string;
-  originalTxRef?: string;
-  serviceName?: string;
-  customerName?: string;
-  proposedCorrection?: string;
   systemCash?: number;
   actualCash?: number;
   variance?: number;
@@ -205,7 +196,6 @@ export interface OwnerActionItem {
   cashierNote?: string;
   reviewNote?: string;
   history?: VarianceHistoryEntry[];
-  expenseCategory?: string;
   urgencyReason?: string;
   targetNavigation?: 'transactions' | 'reports' | 'cashiers' | 'finance';
   contextPayload?: Record<string, string | number | boolean>;
@@ -213,10 +203,7 @@ export interface OwnerActionItem {
 
 export type OwnerMonitoringType = 
   | 'special_fee_tx' 
-  | 'shift_status' 
-  | 'low_cash_drawer' 
-  | 'pending_tx'
-  | 'shift_handover';
+  | 'shift_status';
 
 export interface OwnerSpecialFeeItem {
   id: string;
@@ -244,23 +231,12 @@ export interface OwnerMonitoringItem {
   timestamp: string;
   resolved: boolean;
   specialFeeList?: OwnerSpecialFeeItem[];
-  thresholdMin?: number;
-  currentValue?: number;
   shiftInfo?: {
     shiftName: string;
     cashierName: string;
     checkInTime: string;
     cashDrawerAmount: number;
     custodyStatus: string;
-  };
-  pendingTxInfo?: {
-    txId: string;
-    refNumber: string;
-    serviceName: string;
-    amount: number;
-    customerName: string;
-    waitingMinutes: number;
-    cashierName: string;
   };
   targetNavigation?: 'transactions' | 'reports' | 'cashiers';
   contextPayload?: Record<string, string | number | boolean>;
