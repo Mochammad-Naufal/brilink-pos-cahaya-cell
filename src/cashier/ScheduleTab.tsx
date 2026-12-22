@@ -76,8 +76,11 @@ function AttendanceCard({ data }: { data: MyAttendance }) {
     <Card className="h-full !p-0">
       <div className="space-y-3 p-4 sm:p-5">
         <h2 className="text-base font-extrabold text-[#001E36]">Kehadiran {data.days} hari terakhir</h2>
+        <p className="text-sm text-slate-600">
+          Masuk kerja <b className="text-[#001E36]">{data.summary.present + data.summary.late}</b> dari <b className="text-[#001E36]">{data.summary.present + data.summary.late + data.summary.absent}</b> jadwal
+        </p>
         <div className="grid grid-cols-3 gap-2">
-          {stat('Hadir', data.summary.present, 'text-emerald-700')}
+          {stat('Tepat waktu', data.summary.present, 'text-emerald-700')}
           {stat('Telat', data.summary.late, 'text-amber-700')}
           {stat('Tidak hadir', data.summary.absent, 'text-red-700')}
         </div>
