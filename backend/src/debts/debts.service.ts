@@ -7,56 +7,56 @@ import { postJournal, systemCoaId, type JournalLine } from '../common/ledger.js'
 import { recordVarianceEvent, type ShiftVarianceEvent } from '../common/variance-events.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
 import type { Actor } from '../settings/services.service.js';
-import type { RespondDto, ReverseSettlementDto, SettleDto } from './debts.schemas.js';
+import type { RespondDto, ReverseSettlementDto, SalaryPlanDto, SettleDto } from './debts.schemas.js';
 
 interface DebtRow {
   id: string; outlet_id: string; cashier_user_id: string; shift_id: string; phase: 'OPENING' | 'CLOSING'; amount: string; remaining: string;
   response: 'ACKNOWLEDGED' | 'OBJECTED' | null; cashier_name: string;
 }
-const METHOD_EVENT = { PAID: 'SETTLED_PAID', SALARY: 'SETTLED_SALARY', WAIVED: 'SETTLED_WAIVED' } as const;
+const METHOD_EVENT = { PAID: 'SETTLED_PAID', WAIVED: 'SETTLED_WAIVED' } as const;
 const rp = (v: number) => `Rp${v.toLocaleString('id-ID')}`;
 
-/** Tanggungan kasir atas selisih yang dikonfirmasi, dan penyelesaiannya: diganti, dipotong gaji, atau dibebaskan. */
+/** Tanggungan kasir atas selisih yang dikonfirmasi, dan penyelesaiannya: diganti, dipotong saat gaji dibayar (lihat SalaryService), atau dibebaskan. */
 @Injectable()
 export class DebtsService {
   constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   private async listFor(businessId: string, cashierId: string) {
     const { rows } = await this.db.query<{
-      id: string; phase: 'OPENING' | 'CLOSING'; amount: string; remaining: string; created_at: Date; opened_at: Date; closed_at: Date | null;
+      id: string; phase: 'OPENING' | 'CLOSING'; amount: string; remaining: string; plan: string | null; created_at: Date; opened_at: Date; closed_at: Date | null;
       response: string | null; response_note: string | null; responded_at: Date | null; decision_note: string | null;
     }>(
-      `SELECT d.id, d.phase, d.amount, ${debtRemainingSql('d')} remaining, d.created_at, s.opened_at, s.closed_at, d.response, d.response_note, d.responded_at,
+      `SELECT d.id, d.phase, d.amount, ${debtRemainingSql('d')} remaining, d.salary_plan_amount plan, d.created_at, s.opened_at, s.closed_at, d.response, d.response_note, d.responded_at,
               CASE d.phase WHEN 'OPENING' THEN s.opening_review_note ELSE s.owner_review_note END decision_note
          FROM cashier_debts d JOIN shifts s ON s.id = d.shift_id
         WHERE d.business_id = $1 AND d.cashier_user_id = $2 ORDER BY d.created_at DESC, d.id`,
       [businessId, cashierId],
     );
     const st = rows.length === 0 ? [] : (await this.db.query<{
-      id: string; debt_id: string; method: 'PAID' | 'SALARY' | 'WAIVED'; amount: string; account_name: string | null; category_name: string | null; note: string | null;
+      id: string; debt_id: string; method: 'PAID' | 'SALARY' | 'WAIVED'; amount: string; account_name: string | null; salary_payment_id: string | null; note: string | null;
       created_at: Date; reversed_at: Date | null; reversal_reason: string | null;
     }>(
-      `SELECT x.id, x.debt_id, x.method, x.amount, a.name account_name, c.name category_name, x.note, x.created_at, x.reversed_at, x.reversal_reason
-         FROM cashier_debt_settlements x LEFT JOIN operational_accounts a ON a.id = x.account_id LEFT JOIN finance_categories c ON c.id = x.category_id
+      `SELECT x.id, x.debt_id, x.method, x.amount, a.name account_name, x.salary_payment_id, x.note, x.created_at, x.reversed_at, x.reversal_reason
+         FROM cashier_debt_settlements x LEFT JOIN operational_accounts a ON a.id = x.account_id
         WHERE x.debt_id = ANY($1::uuid[]) ORDER BY x.created_at`,
       [rows.map((r) => r.id)],
     )).rows;
     return rows.map((r) => ({
       id: r.id, phase: r.phase, occurredAt: r.phase === 'OPENING' ? r.opened_at : (r.closed_at ?? r.opened_at), decidedAt: r.created_at, decisionNote: r.decision_note,
-      amount: Number(r.amount), remaining: Number(r.remaining), response: r.response, responseNote: r.response_note, respondedAt: r.responded_at,
+      amount: Number(r.amount), remaining: Number(r.remaining), salaryPlan: Math.min(Number(r.plan ?? 0), Number(r.remaining)), response: r.response, responseNote: r.response_note, respondedAt: r.responded_at,
       settlements: st.filter((x) => x.debt_id === r.id).map((x) => ({
-        id: x.id, method: x.method, amount: Number(x.amount), accountName: x.account_name, categoryName: x.category_name, note: x.note, at: x.created_at,
+        id: x.id, method: x.method, amount: Number(x.amount), accountName: x.account_name, viaPayroll: x.salary_payment_id !== null, note: x.note, at: x.created_at,
         reversedAt: x.reversed_at, reversalReason: x.reversal_reason,
       })),
     }));
   }
 
-  /** Semua tanggungan satu kasir untuk Owner, beserta pilihan kas tujuan dan kategori gaji untuk form penyelesaian. */
+  /** Semua tanggungan satu kasir untuk Owner, beserta pilihan kas tujuan untuk form penyelesaian. */
   async forOwner(actor: Actor, cashierId: string) {
     assertUuid(cashierId, 'Kasir');
     const c = await this.db.query(`SELECT 1 FROM users WHERE id = $1 AND business_id = $2 AND role = 'CASHIER'`, [cashierId, actor.businessId]);
     if (!c.rows[0]) throw appError(404, 'NOT_FOUND', 'Kasir tidak ditemukan.');
-    const [debts, accounts, categories] = await Promise.all([
+    const [debts, accounts] = await Promise.all([
       this.listFor(actor.businessId, cashierId),
       this.db.query<{ id: string; name: string; category: string }>(
         `SELECT id, name, category::text FROM operational_accounts
@@ -64,12 +64,11 @@ export class DebtsService {
           ORDER BY CASE category WHEN 'MAIN_CASH' THEN 0 WHEN 'CASH_DRAWER' THEN 1 ELSE 2 END, name`,
         [actor.businessId, cashierId],
       ),
-      this.db.query<{ id: string; name: string }>(`SELECT id, name FROM finance_categories WHERE business_id = $1 AND kind = 'EXPENSE' AND is_active ORDER BY name`, [actor.businessId]),
     ]);
-    return { totalRemaining: debts.reduce((a, d) => a + d.remaining, 0), debts, accounts: accounts.rows, categories: categories.rows };
+    return { totalRemaining: debts.reduce((a, d) => a + d.remaining, 0), debts, accounts: accounts.rows };
   }
 
-  private async lockDebt(tx: Queryable, businessId: string, id: string, cashierId: string | null = null): Promise<DebtRow> {
+  async lockDebt(tx: Queryable, businessId: string, id: string, cashierId: string | null = null): Promise<DebtRow> {
     assertUuid(id, 'Tanggungan');
     await tx.query(`SELECT 1 FROM cashier_debts WHERE id = $1 AND business_id = $2 FOR UPDATE`, [id, businessId]);
     // Dibaca setelah terkunci, supaya sisa sudah memuat penyelesaian yang baru saja disimpan permintaan lain.
@@ -82,7 +81,7 @@ export class DebtsService {
     return rows[0];
   }
 
-  private async log(tx: Queryable, actor: Actor, d: DebtRow, eventType: ShiftVarianceEvent, amount: number, note?: string | null, journalId?: string | null) {
+  async log(tx: Queryable, actor: Actor, d: DebtRow, eventType: ShiftVarianceEvent, amount: number, note?: string | null, journalId?: string | null) {
     await recordVarianceEvent(tx, {
       businessId: actor.businessId, outletId: d.outlet_id, shiftId: d.shift_id, phase: d.phase, eventType, cashierUserId: d.cashier_user_id, actorUserId: actor.userId, amount, note, journalId,
     });
@@ -114,25 +113,36 @@ export class DebtsService {
         // Uang yang masuk ke laci saat shift berjalan adalah kas masuk shift itu, supaya hitungan tutup shiftnya cocok.
         const shift = acc.category === 'CASH_DRAWER' ? (await tx.query<{ id: string }>(`SELECT id FROM shifts WHERE cash_drawer_account_id = $1 AND status = 'OPEN'`, [acc.id])).rows[0] : undefined;
         debit = { coaId: acc.coa_account_id, accountId: acc.id, shiftId: shift?.id ?? null, side: 'DEBIT', amount: dto.amount };
-      } else if (dto.method === 'SALARY') {
-        const cat = (await tx.query<{ coa_account_id: string }>(`SELECT coa_account_id FROM finance_categories WHERE id = $1 AND business_id = $2 AND kind = 'EXPENSE' AND is_active`, [dto.categoryId, actor.businessId])).rows[0];
-        if (!cat) throw appError(400, 'INVALID_CATEGORY', 'Pilih kategori pengeluaran yang aktif.');
-        debit = { coaId: cat.coa_account_id, side: 'DEBIT', amount: dto.amount };
       } else {
         debit = { coaId: await systemCoaId(tx, actor.businessId, 'VARIANCE'), side: 'DEBIT', amount: dto.amount };
       }
-      const label = { PAID: 'Penggantian selisih oleh', SALARY: 'Potong gaji untuk selisih', WAIVED: 'Pembebasan tanggungan selisih' }[dto.method];
+      const label = { PAID: 'Penggantian selisih oleh', WAIVED: 'Pembebasan tanggungan selisih' }[dto.method];
       const description = `${label} ${d.cashier_name}`;
       const { journalId } = await postJournal(tx, {
         businessId: actor.businessId, outletId: d.outlet_id, kind: 'STANDARD', source: 'CASHIER_DEBT_SETTLEMENT', sourceId: settlementId, description, actorUserId: actor.userId,
         lines: [{ ...debit, description }, { coaId: await systemCoaId(tx, actor.businessId, 'CASHIER_RECEIVABLE'), side: 'CREDIT', amount: dto.amount, description }],
       });
       await tx.query(
-        `INSERT INTO cashier_debt_settlements (id, debt_id, idempotency_key, method, amount, account_id, category_id, note, journal_id, created_by_user_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [settlementId, id, dto.idempotencyKey, dto.method, dto.amount, dto.accountId ?? null, dto.categoryId ?? null, note, journalId, actor.userId],
+        `INSERT INTO cashier_debt_settlements (id, debt_id, idempotency_key, method, amount, account_id, note, journal_id, created_by_user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [settlementId, id, dto.idempotencyKey, dto.method, dto.amount, dto.accountId ?? null, note, journalId, actor.userId],
       );
       await this.log(tx, actor, d, METHOD_EVENT[dto.method], dto.amount, note, journalId);
+      return d.cashier_user_id;
+    });
+    return this.forOwner(actor, cashierId);
+  }
+
+  /** Merencanakan potongan dari gaji berikutnya. Sisa tanggungan tidak berubah sampai gajinya dibayar. */
+  async planSalary(actor: Actor, id: string, dto: SalaryPlanDto) {
+    const cashierId = await this.db.transaction(async (tx) => {
+      const d = await this.lockDebt(tx, actor.businessId, id);
+      const remaining = Number(d.remaining);
+      if (dto.amount > remaining) throw appError(409, 'EXCEEDS_REMAINING', remaining === 0 ? 'Tanggungan ini sudah lunas.' : `Nominal melebihi sisa tanggungan ${rp(remaining)}.`);
+      const before = Number((await tx.query<{ v: string | null }>(`SELECT salary_plan_amount v FROM cashier_debts WHERE id = $1`, [id])).rows[0].v ?? 0);
+      if (before === dto.amount) return d.cashier_user_id;
+      await tx.query(`UPDATE cashier_debts SET salary_plan_amount = NULLIF($2::bigint, 0) WHERE id = $1`, [id, dto.amount]);
+      await this.log(tx, actor, d, dto.amount > 0 ? 'SALARY_PLANNED' : 'SALARY_PLAN_CANCELLED', dto.amount || before);
       return d.cashier_user_id;
     });
     return this.forOwner(actor, cashierId);
@@ -147,10 +157,11 @@ export class DebtsService {
       )).rows[0];
       if (!ref) throw appError(404, 'NOT_FOUND', 'Penyelesaian tidak ditemukan.');
       const d = await this.lockDebt(tx, actor.businessId, ref.debt_id);
-      const x = (await tx.query<{ amount: string; account_id: string | null; journal_id: string; created_at: Date; reversed_at: Date | null }>(
-        `SELECT amount, account_id, journal_id, created_at, reversed_at FROM cashier_debt_settlements WHERE id = $1`, [settlementId],
+      const x = (await tx.query<{ amount: string; account_id: string | null; journal_id: string; salary_payment_id: string | null; created_at: Date; reversed_at: Date | null }>(
+        `SELECT amount, account_id, journal_id, salary_payment_id, created_at, reversed_at FROM cashier_debt_settlements WHERE id = $1`, [settlementId],
       )).rows[0];
       if (x.reversed_at) throw appError(409, 'ALREADY_REVERSED', 'Penyelesaian ini sudah dibatalkan.');
+      if (x.salary_payment_id) throw appError(409, 'VIA_PAYROLL', 'Potongan ini bagian dari pembayaran gaji. Batalkan pembayaran gajinya di bagian Gaji.');
       const amount = Number(x.amount);
       if (x.account_id) {
         const acc = (await tx.query<{ name: string; current_balance: string }>(`SELECT name, current_balance FROM operational_accounts WHERE id = $1 FOR UPDATE`, [x.account_id])).rows[0];

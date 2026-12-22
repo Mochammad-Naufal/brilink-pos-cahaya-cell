@@ -26,6 +26,8 @@ export const EVENT_LABEL: Record<string, string> = {
   SETTLED_SALARY: 'Dipotong dari gaji',
   SETTLED_WAIVED: 'Dibebaskan',
   SETTLEMENT_REVERSED: 'Penyelesaian dibatalkan',
+  SALARY_PLANNED: 'Direncanakan dipotong dari gaji',
+  SALARY_PLAN_CANCELLED: 'Rencana potong gaji dibatalkan',
 };
 
 /** Teks rincian dari server memuat angka polos ("kurang 50000"); beri Rp dan titik ribuan. */

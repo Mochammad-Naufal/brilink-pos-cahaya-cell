@@ -364,7 +364,7 @@ export class OwnerService {
         ORDER BY l.seq DESC LIMIT 1000`,
       [actor.businessId, r.from, r.to, q.outletId ?? null],
     );
-    const CHANNEL: Record<string, string> = { TRANSACTION: 'Transaksi kasir', OPENING_BALANCE: 'Saldo awal', SHIFT_VARIANCE: 'Selisih tutup shift', SHIFT_OPENING_VARIANCE: 'Selisih buka shift', DRAWER_RECOUNT: 'Hitung ulang laci', CASHIER_DEBT_SETTLEMENT: 'Penggantian selisih kasir' };
+    const CHANNEL: Record<string, string> = { TRANSACTION: 'Transaksi kasir', OPENING_BALANCE: 'Saldo awal', SHIFT_VARIANCE: 'Selisih tutup shift', SHIFT_OPENING_VARIANCE: 'Selisih buka shift', DRAWER_RECOUNT: 'Hitung ulang laci', CASHIER_DEBT_SETTLEMENT: 'Penggantian selisih kasir', SALARY_PAYMENT: 'Gaji kasir' };
     return rows.map((m) => ({
       id: m.id, outletId: m.outlet_id, accountId: m.account_id, accountName: m.account_name,
       timestamp: fmtDateTimeShort(m.occurred_at), refNumber: m.journal_number, description: m.description ?? '-',

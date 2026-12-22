@@ -123,16 +123,13 @@ describe.skipIf(!url)('Penyelesaian selisih kasir (e2e)', () => {
     expect(await checkIntegrity(pool)).toEqual([]);
   });
 
-  it('potong gaji menjadi biaya gaji; pembatalan mengembalikan sisa; jurnal pembalik, bukan hapus', async () => {
+  it('pembatalan penyelesaian mengembalikan sisa; jurnal pembalik, bukan hapus', async () => {
     const c = await newCashier();
     await confirm(await openWith(c, -40_000));
     const id = (await debts(c)).debts[0].id;
-    const cat = ((await call('get', '/finance/categories', owner)).body as { id: string; kind: string; name: string }[]).find((x) => x.kind === 'EXPENSE')!;
-    const line = async () => ((await report()).expense as { name: string; amount: number }[]).find((x) => x.name === cat.name)?.amount ?? 0;
-    const [r0, e0] = [await report(), await line()];
-    await settle(id, { method: 'SALARY', amount: 40_000 }).expect(400);
-    const st = (await settle(id, { method: 'SALARY', amount: 40_000, categoryId: cat.id }).expect(201)).body.debts[0].settlements[0];
-    expect((await line()) - e0).toBe(40_000);
+    const r0 = await report();
+    await settle(id, { method: 'SALARY', amount: 40_000 }).expect(400); // potong gaji hanya lewat pembayaran gaji
+    const st = (await settle(id, { method: 'WAIVED', amount: 40_000, note: 'Salah pilih' }).expect(201)).body.debts[0].settlements[0];
     expect((await report()).net - r0.net).toBe(-40_000);
     await call('post', `/owner/debt-settlements/${st.id}/reverse`, owner, { reason: '' }).expect(400);
     const two = await Promise.all([1, 2].map(() => call('post', `/owner/debt-settlements/${st.id}/reverse`, owner, { reason: 'Salah kasir' })));

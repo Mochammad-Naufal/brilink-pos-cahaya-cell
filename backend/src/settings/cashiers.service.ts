@@ -179,11 +179,12 @@ export class CashiersService {
               + (SELECT count(*) FROM shift_assignments WHERE cashier_user_id = $1)
               + (SELECT count(*) FROM attendances WHERE cashier_user_id = $1)
               + (SELECT count(*) FROM day_offs WHERE cashier_user_id = $1)
+              + (SELECT count(*) FROM salary_rates WHERE cashier_user_id = $1)
               + (SELECT count(*) FROM user_sessions WHERE user_id = $1)
               + (SELECT count(*) FROM audit_logs WHERE actor_user_id = $1) AS n`,
         [id],
       );
-      const refuse = () => appError(409, 'CASHIER_HAS_HISTORY', 'Kasir ini sudah punya riwayat (pernah login, shift, transaksi, jadwal, atau mutasi laci), jadi tidak bisa dihapus agar laporan tetap utuh. Gunakan Nonaktifkan.');
+      const refuse = () => appError(409, 'CASHIER_HAS_HISTORY', 'Kasir ini sudah punya riwayat (pernah login, shift, transaksi, jadwal, gaji, atau mutasi laci), jadi tidak bisa dihapus agar laporan tetap utuh. Gunakan Nonaktifkan.');
       if (Number(used.rows[0].n) > 0) throw refuse();
 
       const drawer = (await tx.query<{ id: string; coa_account_id: string; outlet_id: string; name: string; current_balance: string }>(

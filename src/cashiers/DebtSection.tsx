@@ -9,7 +9,7 @@ import { dayShort } from './shared.tsx';
 
 const METHODS: { id: SettleMethod; label: string; hint: string }[] = [
   { id: 'PAID', label: 'Diganti kasir', hint: 'Uangnya sudah Anda terima. Saldo kas yang dipilih bertambah.' },
-  { id: 'SALARY', label: 'Potong gaji', hint: 'Saldo kas tidak berubah. Saat membayar gaji, catat pengeluaran gaji sebesar uang yang benar-benar dibayarkan.' },
+  { id: 'SALARY', label: 'Potong gaji', hint: 'Dipotong saat Anda membayar gaji berikutnya. Sampai saat itu tanggungannya belum lunas.' },
   { id: 'WAIVED', label: 'Dibebaskan', hint: 'Menjadi kerugian toko dan mengurangi laba. Alasan wajib diisi.' },
 ];
 
@@ -18,17 +18,17 @@ function SettleForm({ debt, options, onDone, onCancel }: { debt: Debt; options: 
   const [method, setMethod] = useState<SettleMethod>('PAID');
   const [amount, setAmount] = useState(String(debt.remaining));
   const [accountId, setAccountId] = useState(options.accounts[0]?.id ?? '');
-  const [categoryId, setCategoryId] = useState((options.categories.find((c) => /gaji/i.test(c.name)) ?? options.categories[0])?.id ?? '');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const n = Number(amount || 0);
-  const problem = n < 1 ? 'Isi nominal' : n > debt.remaining ? 'Melebihi sisa tanggungan' : method === 'PAID' && !accountId ? 'Pilih kas tujuan' : method === 'SALARY' && !categoryId ? 'Pilih kategori gaji' : method === 'WAIVED' && !note.trim() ? 'Isi alasan' : null;
+  const problem = n < 1 ? 'Isi nominal' : n > debt.remaining ? 'Melebihi sisa tanggungan' : method === 'PAID' && !accountId ? 'Pilih kas tujuan' : method === 'WAIVED' && !note.trim() ? 'Isi alasan' : null;
 
   async function save() {
     setBusy(true); setError(null);
     try {
-      await debtsApi.settle(debt.id, { idempotencyKey: key, method, amount: n, ...(method === 'PAID' ? { accountId } : {}), ...(method === 'SALARY' ? { categoryId } : {}), ...(note.trim() ? { note: note.trim() } : {}) });
+      if (method === 'SALARY') await debtsApi.planSalary(debt.id, n);
+      else await debtsApi.settle(debt.id, { idempotencyKey: key, method, amount: n, ...(method === 'PAID' ? { accountId } : {}), ...(note.trim() ? { note: note.trim() } : {}) });
       onDone();
     } catch (e) { setError(errorText(e)); setBusy(false); }
   }
@@ -54,20 +54,31 @@ function SettleForm({ debt, options, onDone, onCancel }: { debt: Debt; options: 
             </select>
           </Field>
         )}
-        {method === 'SALARY' && (
-          <Field label="Kategori pengeluaran">
-            <select className={inputCls} value={categoryId} disabled={busy} onChange={(e) => setCategoryId(e.target.value)}>
-              {options.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          </Field>
-        )}
       </div>
-      <Field label={method === 'WAIVED' ? 'Alasan' : 'Catatan (opsional)'}><input className={inputCls} maxLength={300} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} /></Field>
+      {method !== 'SALARY' && <Field label={method === 'WAIVED' ? 'Alasan' : 'Catatan (opsional)'}><input className={inputCls} maxLength={300} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} /></Field>}
       <ErrorNote text={error} />
       <div className="flex flex-wrap gap-2">
-        <button className={btnPrimary} disabled={busy || !!problem} onClick={() => void save()}>{busy ? 'Menyimpan…' : problem ?? 'Simpan penyelesaian'}</button>
+        <button className={btnPrimary} disabled={busy || !!problem} onClick={() => void save()}>{busy ? 'Menyimpan…' : problem ?? (method === 'SALARY' ? 'Rencanakan potongan' : 'Simpan penyelesaian')}</button>
         <button className={btnGhost} disabled={busy} onClick={onCancel}>Batal</button>
       </div>
+    </div>
+  );
+}
+
+function SalaryPlan({ debt, onDone }: { debt: Debt; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function cancel() {
+    setBusy(true); setError(null);
+    try { await debtsApi.planSalary(debt.id, 0); onDone(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  return (
+    <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-[#001E36]">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <p><b className="tabular-nums">{formatIDR(debt.salaryPlan)}</b> akan dipotong dari gaji berikutnya.</p>
+        <button className="py-1 font-semibold underline underline-offset-2 hover:text-rose-700 disabled:opacity-60" disabled={busy} onClick={() => void cancel()}>Batalkan rencana</button>
+      </div>
+      <ErrorNote text={error} />
     </div>
   );
 }
@@ -90,7 +101,7 @@ function SettlementRow({ s, onDone }: { s: Settlement; onDone: () => void }) {
         </div>
         <div className="shrink-0 text-right">
           <p className={`font-bold tabular-nums ${s.reversedAt ? 'text-slate-400 line-through' : 'text-[#001E36]'}`}>{formatIDR(s.amount)}</p>
-          {!s.reversedAt && !open && <button className="mt-0.5 font-semibold text-slate-500 underline underline-offset-2 hover:text-rose-700" onClick={() => setOpen(true)}>Batalkan</button>}
+          {!s.reversedAt && !s.viaPayroll && !open && <button className="mt-0.5 font-semibold text-slate-500 underline underline-offset-2 hover:text-rose-700" onClick={() => setOpen(true)}>Batalkan</button>}
         </div>
       </div>
       {s.reversedAt && <p className="mt-0.5 break-words">Dibatalkan: {s.reversalReason}</p>}
@@ -133,6 +144,7 @@ export function DebtSection({ cashierId, refreshKey, onChanged }: { cashierId: s
         <p className={`mt-1 break-words text-xs ${d.response === 'OBJECTED' ? 'font-semibold text-amber-800' : 'text-slate-500'}`}>
           {d.response === 'OBJECTED' ? `Kasir keberatan: ${d.responseNote}` : d.response === 'ACKNOWLEDGED' ? 'Kasir sudah mengerti.' : 'Kasir belum menanggapi.'}
         </p>
+        {d.salaryPlan > 0 && <SalaryPlan debt={d} onDone={saved} />}
         {d.settlements.length > 0 && <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100 px-3">{d.settlements.map((s) => <SettlementRow key={s.id} s={s} onDone={saved} />)}</ul>}
         {d.remaining > 0 && (
           <div className={`grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none ${form === d.id ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>

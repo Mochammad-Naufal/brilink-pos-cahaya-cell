@@ -115,6 +115,7 @@ enum JournalSource {
   DRAWER_RECOUNT
   CASHIER_DEBT
   CASHIER_DEBT_SETTLEMENT
+  SALARY_PAYMENT
   MANUAL_ADJUSTMENT
   COMMISSION_SETTLEMENT
   FINANCE_ENTRY
@@ -168,6 +169,8 @@ model Business {
   cashReconciliations CashReconciliation[]
   varianceEvents VarianceEvent[]
   drawerRecounts DrawerRecount[]
+  salaryRates SalaryRate[]
+  salaryPayments SalaryPayment[]
   cashierDebts CashierDebt[]
 }
 
@@ -202,6 +205,7 @@ model Outlet {
   cashReconciliations CashReconciliation[]
   varianceEvents VarianceEvent[]
   drawerRecounts DrawerRecount[]
+  salaryPayments SalaryPayment[]
   cashierDebts CashierDebt[]
 }
 
@@ -269,6 +273,11 @@ model User {
   cashierDebtsCreated CashierDebt[] @relation("DebtCreator")
   debtSettlementsCreated CashierDebtSettlement[] @relation("SettlementCreator")
   debtSettlementsReversed CashierDebtSettlement[] @relation("SettlementReverser")
+  salaryRates SalaryRate[] @relation("SalaryRateCashier")
+  salaryRatesCreated SalaryRate[] @relation("SalaryRateCreator")
+  salaryPayments SalaryPayment[] @relation("SalaryCashier")
+  salaryPaymentsCreated SalaryPayment[] @relation("SalaryCreator")
+  salaryPaymentsReversed SalaryPayment[] @relation("SalaryReverser")
 }
 
 model UserSession {
@@ -357,6 +366,7 @@ model OperationalAccount {
   financeEntries FinanceEntry[]
   cashReconciliationLines CashReconciliationLine[]
   drawerRecounts DrawerRecount[]
+  salaryPayments SalaryPayment[]
   debtSettlements CashierDebtSettlement[]
 }
 
@@ -404,6 +414,8 @@ model JournalEntry {
   cashierDebts CashierDebt[]
   debtSettlements CashierDebtSettlement[] @relation("SettlementJournal")
   debtSettlementReversals CashierDebtSettlement[] @relation("SettlementReversalJournal")
+  salaryPayments SalaryPayment[] @relation("SalaryJournal")
+  salaryReversals SalaryPayment[] @relation("SalaryReversalJournal")
 }
 
 /// Buku besar: hanya boleh ditambah (append-only), dijaga trigger di SQL migrasi.
@@ -895,6 +907,7 @@ model FinanceCategory {
   entries  FinanceEntry[]
 
   @@map("finance_categories")
+  salaryPayments SalaryPayment[]
   debtSettlements CashierDebtSettlement[]
 }
 
@@ -1100,6 +1113,8 @@ model CashierDebt {
   response        String?
   responseNote    String?   @map("response_note")
   respondedAt     DateTime? @map("responded_at") @db.Timestamptz(6)
+  /// Rencana potongan dari gaji berikutnya; belum mengurangi sisa tanggungan.
+  salaryPlanAmount BigInt?  @map("salary_plan_amount")
 
   business    Business                @relation(fields: [businessId], references: [id])
   outlet      Outlet                  @relation(fields: [outletId], references: [id])
@@ -1131,6 +1146,7 @@ model CashierDebtSettlement {
   reversedByUserId  String?   @map("reversed_by_user_id") @db.Uuid
   reversalReason    String?   @map("reversal_reason")
   reversalJournalId String?   @map("reversal_journal_id") @db.Uuid
+  salaryPaymentId   String?   @map("salary_payment_id") @db.Uuid
 
   debt            CashierDebt         @relation(fields: [debtId], references: [id])
   account         OperationalAccount? @relation(fields: [accountId], references: [id])
@@ -1139,7 +1155,64 @@ model CashierDebtSettlement {
   reversalJournal JournalEntry?       @relation("SettlementReversalJournal", fields: [reversalJournalId], references: [id])
   createdBy       User                @relation("SettlementCreator", fields: [createdByUserId], references: [id])
   reversedBy      User?               @relation("SettlementReverser", fields: [reversedByUserId], references: [id])
+  salaryPayment   SalaryPayment?      @relation(fields: [salaryPaymentId], references: [id])
 
   @@index([debtId])
+  @@index([salaryPaymentId])
   @@map("cashier_debt_settlements")
+}
+
+/// Riwayat nominal gaji bulanan kasir. Tidak diubah; perubahan berupa baris baru.
+model SalaryRate {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId      String   @map("business_id") @db.Uuid
+  cashierUserId   String   @map("cashier_user_id") @db.Uuid
+  amount          BigInt
+  effectiveMonth  DateTime @map("effective_month") @db.Date
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+
+  business  Business @relation(fields: [businessId], references: [id])
+  cashier   User     @relation("SalaryRateCashier", fields: [cashierUserId], references: [id])
+  createdBy User     @relation("SalaryRateCreator", fields: [createdByUserId], references: [id])
+
+  @@index([cashierUserId, effectiveMonth, createdAt])
+  @@map("salary_rates")
+}
+
+/// Pembayaran gaji satu bulan. Satu bulan hanya sekali kecuali dibatalkan (indeks unik parsial di migrasi).
+model SalaryPayment {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId        String    @map("business_id") @db.Uuid
+  outletId          String    @map("outlet_id") @db.Uuid
+  cashierUserId     String    @map("cashier_user_id") @db.Uuid
+  idempotencyKey    String    @unique @map("idempotency_key") @db.Uuid
+  period            DateTime  @db.Date
+  grossAmount       BigInt    @map("gross_amount")
+  deductionAmount   BigInt    @map("deduction_amount")
+  netAmount         BigInt    @map("net_amount")
+  accountId         String    @map("account_id") @db.Uuid
+  categoryId        String    @map("category_id") @db.Uuid
+  note              String?
+  journalId         String    @map("journal_id") @db.Uuid
+  createdByUserId   String    @map("created_by_user_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  reversedAt        DateTime? @map("reversed_at") @db.Timestamptz(6)
+  reversedByUserId  String?   @map("reversed_by_user_id") @db.Uuid
+  reversalReason    String?   @map("reversal_reason")
+  reversalJournalId String?   @map("reversal_journal_id") @db.Uuid
+
+  business        Business           @relation(fields: [businessId], references: [id])
+  outlet          Outlet             @relation(fields: [outletId], references: [id])
+  cashier         User               @relation("SalaryCashier", fields: [cashierUserId], references: [id])
+  account         OperationalAccount @relation(fields: [accountId], references: [id])
+  category        FinanceCategory    @relation(fields: [categoryId], references: [id])
+  journal         JournalEntry       @relation("SalaryJournal", fields: [journalId], references: [id])
+  reversalJournal JournalEntry?      @relation("SalaryReversalJournal", fields: [reversalJournalId], references: [id])
+  createdBy       User               @relation("SalaryCreator", fields: [createdByUserId], references: [id])
+  reversedBy      User?              @relation("SalaryReverser", fields: [reversedByUserId], references: [id])
+  settlements     CashierDebtSettlement[]
+
+  @@index([cashierUserId, period])
+  @@map("salary_payments")
 }

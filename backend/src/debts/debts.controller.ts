@@ -3,7 +3,7 @@ import type { Request } from 'express';
 import { Roles } from '../auth/auth.decorators.js';
 import type { AuthedRequest } from '../auth/auth.guard.js';
 import type { Actor } from '../settings/services.service.js';
-import { type RespondDto, respondSchema, type ReverseSettlementDto, reverseSettlementSchema, type SettleDto, settleSchema } from './debts.schemas.js';
+import { type RespondDto, respondSchema, type ReverseSettlementDto, reverseSettlementSchema, type SalaryPlanDto, salaryPlanSchema, type SettleDto, settleSchema } from './debts.schemas.js';
 import { DebtsService } from './debts.service.js';
 
 const actorOf = (req: Request): Actor => {
@@ -24,6 +24,11 @@ export class OwnerDebtsController {
   @HttpCode(201)
   settle(@Param('id') id: string, @Body({ schema: settleSchema }) body: SettleDto, @Req() req: Request) {
     return this.debts.settle(actorOf(req), id, body);
+  }
+  @Post('debts/:id/salary-plan')
+  @HttpCode(200)
+  salaryPlan(@Param('id') id: string, @Body({ schema: salaryPlanSchema }) body: SalaryPlanDto, @Req() req: Request) {
+    return this.debts.planSalary(actorOf(req), id, body);
   }
   @Post('debt-settlements/:id/reverse')
   @HttpCode(200)

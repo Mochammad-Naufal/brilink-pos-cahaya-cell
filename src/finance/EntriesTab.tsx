@@ -58,6 +58,9 @@ function EntryForm({ categories, onSaved, initialKind }: { categories: FinanceCa
           {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </Field>
+      {kind === 'EXPENSE' && /gaji/i.test(cats.find((c) => c.id === categoryId)?.name ?? '') && (
+        <p className="fx-fade rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-[#001E36]">Gaji kasir dibayar lewat <b>Manajemen Kasir, detail kasir, bagian Gaji</b>. Jangan catat lagi di sini supaya biayanya tidak terhitung dua kali.</p>
+      )}
       <Field label={kind === 'EXPENSE' ? 'Sumber dana' : 'Masuk ke'}>
         <select className={inputCls} value={accountId} onChange={(e) => { setAccountId(e.target.value); setSaved(null); }}>
           <option value="">Pilih rekening…</option>

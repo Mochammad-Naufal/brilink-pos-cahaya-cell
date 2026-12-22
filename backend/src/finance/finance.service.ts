@@ -55,6 +55,17 @@ export class FinanceService {
     return rows.map((c) => ({ id: c.id, kind: c.kind, name: c.name, isActive: c.is_active, entryCount: Number(c.entry_count) }));
   }
 
+  /** Kategori biaya untuk gaji kasir: yang namanya memuat "gaji" (yang aktif didahulukan), dibuat bila belum ada. */
+  async salaryCategory(tx: Queryable, businessId: string): Promise<{ id: string; coaId: string }> {
+    await this.ensureDefaults(tx, businessId);
+    const find = async () => (await tx.query<{ id: string; coa_account_id: string }>(
+      `SELECT id, coa_account_id FROM finance_categories WHERE business_id = $1 AND kind = 'EXPENSE' AND name ILIKE '%gaji%' ORDER BY is_active DESC, created_at, id LIMIT 1`, [businessId],
+    )).rows[0];
+    let c = await find();
+    if (!c) { await this.createCategoryRow(tx, businessId, 'EXPENSE', 'Gaji dan honor'); c = await find(); }
+    return { id: c.id, coaId: c.coa_account_id };
+  }
+
   async listCategories(businessId: string) {
     return this.db.transaction(async (tx) => {
       await this.ensureDefaults(tx, businessId);

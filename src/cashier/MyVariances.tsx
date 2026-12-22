@@ -62,6 +62,7 @@ export function MyVariances({ refreshKey, onResponded }: { refreshKey: number; o
         </div>
         {d.decisionNote && <p className="mt-1 break-words text-xs text-slate-600">Catatan Owner: {d.decisionNote}</p>}
         {d.settlements.filter((s) => !s.reversedAt).map((s) => <p key={s.id} className="mt-1 text-xs tabular-nums text-slate-600">{settlementText(s)}: {rupiah(s.amount)}, {when(s.at)}</p>)}
+        {d.salaryPlan > 0 && <p className="mt-1 text-xs font-semibold text-[#001E36]">{rupiah(d.salaryPlan)} akan dipotong dari gaji berikutnya.</p>}
         {d.response === 'ACKNOWLEDGED' && <p className="mt-1 text-xs text-slate-500">Anda sudah mengerti.</p>}
         {d.response === 'OBJECTED' && <p className="mt-1 break-words text-xs font-semibold text-amber-800">Keberatan Anda: {d.responseNote}</p>}
         {!d.response && d.remaining > 0 && <Respond d={d} onDone={(m) => { setData(m); onResponded(); }} />}
