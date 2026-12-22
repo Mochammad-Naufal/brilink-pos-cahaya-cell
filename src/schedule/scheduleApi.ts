@@ -15,7 +15,10 @@ export interface CashierOverview {
   next: { name: string; startAt: string; endAt: string } | null;
   todayStatus: TodayStatus; todayDayOff: DayOffKind | null;
   lastShift: { openedAt: string; closedAt: string | null; status: 'OPEN' | 'CLOSED'; closeType: 'MANUAL' | 'AUTO' } | null;
-  pendingReview: number; transactionCount: number; photo: string | null; resetRequestedAt: string | null;
+  pendingReview: number;
+  /** Sisa tanggungan selisih yang belum diganti atau dibebaskan. */
+  debtRemaining: number;
+  transactionCount: number; photo: string | null; resetRequestedAt: string | null;
 }
 type ReviewStatus = 'NOT_REVIEWED' | 'REVIEWED' | 'RESOLVED';
 /** Hitungan satu kas/rekening saat buka atau tutup shift. */

@@ -70,7 +70,7 @@ export const AasthaKpiCards: React.FC<AasthaKpiCardsProps> = ({
             </div>
             <span className="text-xs font-bold text-[#001E36]">Total Transaksi</span>
           </div>
-          <span className="text-[10px] text-emerald-600 font-medium">+{kpis.growthTx}%</span>
+          <span className={`text-[10px] font-medium ${kpis.growthTx < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>{kpis.growthTx > 0 ? '+' : ''}{kpis.growthTx}%</span>
         </div>
         <div className="mt-2.5">
           <div className="text-lg md:text-xl font-extrabold text-[#001E36] tabular-nums tracking-tight">
@@ -80,7 +80,7 @@ export const AasthaKpiCards: React.FC<AasthaKpiCardsProps> = ({
         </div>
       </div>
 
-      {/* 4. Estimasi Profit/Margin (Primary Orange #FF6600 Highlight) */}
+      {/* 4. Laba Kotor (Primary Orange #FF6600 Highlight) */}
       <div className="bg-white rounded-3xl p-4 border border-slate-200/90 shadow-2xs hover:border-[#FF6600]/40 transition-all flex flex-col justify-between relative overflow-hidden">
         <div className="absolute top-0 left-0 right-0 h-1 bg-[#FF6600]"></div>
         <div className="flex items-center justify-between">
@@ -88,9 +88,9 @@ export const AasthaKpiCards: React.FC<AasthaKpiCardsProps> = ({
             <div className="w-7 h-7 rounded-full bg-[#FF6600]/10 text-[#FF6600] flex items-center justify-center">
               <Wallet className="w-3.5 h-3.5" />
             </div>
-            <span className="text-xs font-bold text-[#001E36]">Estimasi Profit</span>
+            <span className="text-xs font-bold text-[#001E36]">Laba Kotor</span>
           </div>
-          <span className="text-[10px] font-bold text-emerald-600">+{kpis.growthProfit}%</span>
+          <span className={`text-[10px] font-bold ${kpis.growthProfit < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>{kpis.growthProfit > 0 ? '+' : ''}{kpis.growthProfit}%</span>
         </div>
         <div className="mt-2.5">
           <div className="text-lg md:text-xl font-extrabold text-[#FF6600] tabular-nums tracking-tight">

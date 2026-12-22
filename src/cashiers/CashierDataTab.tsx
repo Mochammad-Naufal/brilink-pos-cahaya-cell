@@ -3,7 +3,7 @@ import { Avatar } from './Avatar.tsx';
 import { PhotoCropper } from './PhotoCropper.tsx';
 import { Drawer } from '../schedule/Drawer.tsx';
 import { CashierDetail } from './CashierDetail.tsx';
-import { accountLabel, accountTone, dateLong, LastShift, nextText, Pending, ResetRequested, TodayBadge } from './shared.tsx';
+import { accountLabel, accountTone, dateLong, DebtTag, LastShift, nextText, Pending, ResetRequested, TodayBadge } from './shared.tsx';
 import { btnAccent, btnGhost, btnPrimary, rowHover, Spinner } from '../schedule/fx.tsx';
 import { scheduleApi } from '../schedule/scheduleApi.ts';
 import { Badge, Card, ErrorNote, errorText, Field, inputCls, MoneyInput, useLoad } from '../settings/ui.tsx';
@@ -145,7 +145,7 @@ export function CashierDataTab({ onChanged, focusId }: { onChanged?: () => void;
                         <td className="px-2 py-2.5"><TodayBadge c={c} /></td>
                         <td className="px-2 py-2.5 text-xs text-slate-600">{nextText(c)}</td>
                         <td className="px-2 py-2.5 text-xs text-slate-600"><LastShift c={c} /></td>
-                        <td className="px-2 py-2.5 text-center"><Pending n={c.pendingReview} /></td>
+                        <td className="px-2 py-2.5 text-center"><Pending n={c.pendingReview} /><DebtTag n={c.debtRemaining} /></td>
                         <td className="px-2 py-2.5 text-right tabular-nums">{c.transactionCount.toLocaleString('id-ID')}</td>
                         <td className="px-4 py-2.5 text-xs text-slate-600 whitespace-nowrap">{dateLong(c.joinedAt)}</td>
                       </tr>
@@ -168,7 +168,7 @@ export function CashierDataTab({ onChanged, focusId }: { onChanged?: () => void;
                       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                         <dt className="text-slate-400">Berikutnya</dt><dd className="text-slate-700">{nextText(c)}</dd>
                         <dt className="text-slate-400">Shift terakhir</dt><dd className="text-slate-700"><LastShift c={c} /></dd>
-                        <dt className="text-slate-400">Selisih</dt><dd><Pending n={c.pendingReview} /></dd>
+                        <dt className="text-slate-400">Selisih</dt><dd className="flex flex-wrap gap-1"><Pending n={c.pendingReview} /><DebtTag n={c.debtRemaining} /></dd>
                         <dt className="text-slate-400">Transaksi</dt><dd className="tabular-nums text-slate-700">{c.transactionCount.toLocaleString('id-ID')}</dd>
                         <dt className="text-slate-400">Bergabung</dt><dd className="text-slate-700">{dateLong(c.joinedAt)}</dd>
                       </dl>

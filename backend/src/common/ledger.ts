@@ -131,7 +131,7 @@ export interface PostJournalInput {
   businessId: string;
   outletId: string;
   kind: 'STANDARD' | 'ADJUSTMENT' | 'REVERSAL';
-  source: 'TRANSACTION' | 'SHIFT_VARIANCE' | 'SHIFT_OPENING_VARIANCE' | 'DRAWER_RECOUNT' | 'COMMISSION_SETTLEMENT' | 'FINANCE_ENTRY' | 'FINANCE_ENTRY_REVERSAL' | 'ACCOUNT_TRANSFER' | 'CASH_RECONCILIATION';
+  source: 'TRANSACTION' | 'SHIFT_VARIANCE' | 'SHIFT_OPENING_VARIANCE' | 'DRAWER_RECOUNT' | 'CASHIER_DEBT' | 'CASHIER_DEBT_SETTLEMENT' | 'COMMISSION_SETTLEMENT' | 'FINANCE_ENTRY' | 'FINANCE_ENTRY_REVERSAL' | 'ACCOUNT_TRANSFER' | 'CASH_RECONCILIATION';
   sourceId: string;
   /** Tanggal jurnal (YYYY-MM-DD, zona outlet). Kosong = hari ini. */
   entryDate?: string;
@@ -155,13 +155,15 @@ export async function nextCategoryCoaCode(db: Queryable, businessId: string, kin
   return String(next);
 }
 
-export type SystemCoa = 'FEE_REVENUE' | 'FEE_IN_REVENUE' | 'COMMISSION_RECEIVABLE' | 'ADMIN_FEE_EXPENSE' | 'VARIANCE';
+export type SystemCoa = 'FEE_REVENUE' | 'FEE_IN_REVENUE' | 'COMMISSION_RECEIVABLE' | 'ADMIN_FEE_EXPENSE' | 'VARIANCE' | 'CASHIER_RECEIVABLE';
 const SYSTEM_COA: Record<SystemCoa, { code: string; name: string; type: 'REVENUE' | 'EXPENSE' | 'ASSET'; normal: 'CREDIT' | 'DEBIT' }> = {
   // 4101 = fee luar (jasa agen). Namanya dipertahankan agar data lama tetap cocok.
   FEE_REVENUE: { code: '4101', name: 'Pendapatan Fee Layanan', type: 'REVENUE', normal: 'CREDIT' },
   FEE_IN_REVENUE: { code: '4102', name: 'Pendapatan Komisi BRI', type: 'REVENUE', normal: 'CREDIT' },
   COMMISSION_RECEIVABLE: { code: '1301', name: 'Komisi BRI Menunggu Cair', type: 'ASSET', normal: 'DEBIT' },
   ADMIN_FEE_EXPENSE: { code: '5201', name: 'Biaya Admin BRI (Fee Dalam)', type: 'EXPENSE', normal: 'DEBIT' },
+  // Bukan angka murni dengan sengaja: createFundAccount memberi rekening baru kode angka tertinggi + 1, jadi 1302 dst. bisa sudah milik rekening atau laci.
+  CASHIER_RECEIVABLE: { code: '1301-K', name: 'Piutang Kasir', type: 'ASSET', normal: 'DEBIT' },
   VARIANCE: { code: '5101', name: 'Selisih Kas dan Saldo', type: 'EXPENSE', normal: 'DEBIT' },
 };
 

@@ -9,6 +9,12 @@ export interface FinanceEntry {
 export interface ReportLine { code: string; name: string; type: 'REVENUE' | 'EXPENSE'; amount: number }
 export interface FinanceReport {
   from: string; to: string; revenue: ReportLine[]; expense: ReportLine[]; totalRevenue: number; totalExpense: number; net: number;
+  /** Fee luar + komisi BRI - fee dalam. */
+  grossProfit: number;
+  /** Rincian baris selisih: short - over - claimed + waived = yang ditanggung toko. Null bila tidak ada selisih di periode ini. */
+  variance: { short: number; over: number; claimed: number; waived: number } | null;
+  /** Sisa tanggungan kasir saat ini (bukan per periode). */
+  receivables: { cashierId: string; name: string; remaining: number }[];
 }
 
 export const financeApi = {

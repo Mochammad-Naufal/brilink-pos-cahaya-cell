@@ -67,6 +67,8 @@ export interface CashierRecord {
 export interface CashierVariance {
   id: string; source: 'SHIFT' | 'SHIFT_OPENING' | 'RECONCILIATION'; autoClosed: boolean; occurredAt: string; detail: string | null; amount: number; finalAmount: number | null;
   status: 'PENDING' | 'MONITORING' | 'CONFIRMED_CASHIER' | 'NOT_CASHIER_FAULT' | 'RESOLVED_LEGACY' | 'APPROVED' | 'DISMISSED';
+  /** Tanggungan yang timbul dari selisih ini; null bila tidak ada. */
+  debt: { amount: number; remaining: number; waived: number } | null;
   history: VarianceHistoryEntry[];
 }
 

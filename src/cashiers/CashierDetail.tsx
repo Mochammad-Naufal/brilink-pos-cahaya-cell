@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar } from './Avatar.tsx';
 import { DeleteCashierDialog } from './DeleteCashierDialog.tsx';
 import { Performance, PendingVariances, ShiftHistory, VarianceHistory } from './CashierRecord.tsx';
+import { DebtSection } from './DebtSection.tsx';
 import { PhotoCropper } from './PhotoCropper.tsx';
 import { Section } from './Section.tsx';
 import { accountLabel, accountTone, dateLong, dayShort, ResetRequested, TodayBadge } from './shared.tsx';
@@ -162,6 +163,7 @@ export function CashierDetail({ c, today, onBack, onChanged }: { c: CashierOverv
       </button>
 
       <PendingVariances cashierId={c.id} today={today} refreshKey={key} onChanged={changed} />
+      <DebtSection cashierId={c.id} refreshKey={key} onChanged={changed} />
 
       {/* HP/tablet: satu kolom berurutan (profil, ringkasan, performa, jadwal, riwayat, kelola akun). ≥1024: dua kolom bebas tinggi. */}
       <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start">

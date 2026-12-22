@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { appError, assertUuid, isUniqueViolation } from '../common/app-error.js';
 import { writeAudit } from '../common/audit.js';
+import { debtRemainingSql } from '../common/cashier-debts.js';
 import { defaultOutletId, LOCAL_DATE_SQL, nextCategoryCoaCode, postJournal, type JournalLine } from '../common/ledger.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
 import type { Actor } from '../settings/services.service.js';
@@ -227,10 +228,51 @@ export class FinanceService {
       [businessId, q.from, q.to],
     );
     const items = rows.map((r) => ({ code: r.code, name: r.name, type: r.account_type, amount: Number(r.amount) }));
+    const variance = await this.varianceBreakdown(businessId, q);
     const revenue = items.filter((i) => i.type === 'REVENUE' && i.amount !== 0);
-    const expense = items.filter((i) => i.type === 'EXPENSE' && i.amount !== 0);
+    // Baris selisih tetap tampil walau hasil bersihnya nol, supaya kurang dan lebih yang saling menutup tidak tersembunyi.
+    const expense = items.filter((i) => i.type === 'EXPENSE' && (i.amount !== 0 || (i.code === '5101' && variance !== null)));
     const totalRevenue = revenue.reduce((n, i) => n + i.amount, 0);
     const totalExpense = expense.reduce((n, i) => n + i.amount, 0);
-    return { from: q.from, to: q.to, revenue, expense, totalRevenue, totalExpense, net: totalRevenue - totalExpense };
+    const of = (code: string) => items.find((i) => i.code === code)?.amount ?? 0;
+    const receivables = await this.db.query<{ cashier_user_id: string; full_name: string; remaining: string }>(
+      `SELECT d.cashier_user_id, u.full_name, sum(${debtRemainingSql('d')}) remaining FROM cashier_debts d JOIN users u ON u.id = d.cashier_user_id
+        WHERE d.business_id = $1 GROUP BY d.cashier_user_id, u.full_name HAVING sum(${debtRemainingSql('d')}) > 0 ORDER BY 3 DESC, u.full_name`,
+      [businessId],
+    );
+    return {
+      from: q.from, to: q.to, revenue, expense, totalRevenue, totalExpense, net: totalRevenue - totalExpense,
+      /** Fee luar + komisi BRI - fee dalam; rumusnya sama dengan "Laba kotor" di Dashboard. */
+      grossProfit: of('4101') + of('4102') - of('5201'),
+      variance,
+      /** Sisa tanggungan kasir saat laporan dibuka, bukan per periode. */
+      receivables: receivables.rows.map((r) => ({ cashierId: r.cashier_user_id, name: r.full_name, remaining: Number(r.remaining) })),
+    };
+  }
+
+  /**
+   * Isi akun 5101 pada satu periode: selisih kurang, selisih lebih, yang dipindah menjadi tanggungan kasir, dan yang dibebaskan.
+   * short - over - claimed + waived = biaya selisih yang ditanggung toko. Koreksi hitung ulang dihitung ke selisih asalnya, bukan sebagai selisih baru.
+   */
+  private async varianceBreakdown(businessId: string, q: { from: string; to: string }) {
+    const { rows } = await this.db.query<{ short: string; surplus: string; claimed: string; waived: string; cnt: string }>(
+      `WITH x AS (
+         SELECT j.source_type::text src, CASE l.side WHEN 'DEBIT' THEN l.amount ELSE -l.amount END cost,
+                CASE WHEN j.source_type::text = 'DRAWER_RECOUNT' THEN (
+                  SELECT COALESCE(
+                    CASE r.phase WHEN 'OPENING' THEN (SELECT o.variance FROM shift_account_openings o WHERE o.shift_id = r.shift_id AND o.operational_account_id = r.drawer_account_id)
+                                 ELSE (SELECT c.variance FROM shift_account_closings c WHERE c.shift_id = r.shift_id AND c.operational_account_id = r.drawer_account_id) END, r.variance)
+                    FROM drawer_recounts r WHERE r.id = j.source_id) END origin
+           FROM ledger_entries l JOIN journal_entries j ON j.id = l.journal_entry_id JOIN chart_of_accounts c ON c.id = l.coa_account_id
+          WHERE l.business_id = $1 AND c.code = '5101' AND j.entry_date BETWEEN $2::date AND $3::date)
+       SELECT count(*) cnt,
+              COALESCE(sum(cost) FILTER (WHERE src NOT IN ('CASHIER_DEBT', 'CASHIER_DEBT_SETTLEMENT') AND CASE WHEN origin IS NOT NULL THEN origin < 0 ELSE cost > 0 END), 0) short,
+              COALESCE(-sum(cost) FILTER (WHERE src NOT IN ('CASHIER_DEBT', 'CASHIER_DEBT_SETTLEMENT') AND CASE WHEN origin IS NOT NULL THEN origin >= 0 ELSE cost < 0 END), 0) surplus,
+              COALESCE(-sum(cost) FILTER (WHERE src = 'CASHIER_DEBT'), 0) claimed, COALESCE(sum(cost) FILTER (WHERE src = 'CASHIER_DEBT_SETTLEMENT'), 0) waived
+         FROM x`,
+      [businessId, q.from, q.to],
+    );
+    const r = rows[0];
+    return Number(r.cnt) === 0 ? null : { short: Number(r.short), over: Number(r.surplus), claimed: Number(r.claimed), waived: Number(r.waived) };
   }
 }

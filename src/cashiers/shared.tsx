@@ -1,5 +1,5 @@
 import { hm, KIND_LABEL, STATUS_CLS, type CashierOverview } from '../schedule/scheduleApi.ts';
-import { Badge } from '../settings/ui.tsx';
+import { Badge, rupiah } from '../settings/ui.tsx';
 
 export const dayShort = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Jakarta' });
 export const dateLong = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
@@ -21,6 +21,9 @@ export function LastShift({ c }: { c: CashierOverview }) {
   return <>{dayShort(l.openedAt)}{l.closeType === 'AUTO' && <> <Badge tone="amber">tutup otomatis</Badge></>}</>;
 }
 export const Pending = ({ n }: { n: number }) => (n > 0 ? <span className="inline-block rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">{n}</span> : <span className="text-slate-400">—</span>);
+
+/** Kasir masih punya tanggungan selisih yang belum diselesaikan. */
+export const DebtTag = ({ n }: { n: number }) => (n > 0 ? <span className="inline-block whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">Tanggungan {rupiah(n)}</span> : null);
 
 /** Kasir menekan Lupa Password di halaman login; hilang setelah Owner mereset password-nya. */
 export const ResetRequested = ({ c }: { c: { resetRequestedAt: string | null } }) =>

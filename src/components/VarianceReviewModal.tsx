@@ -20,6 +20,12 @@ export const EVENT_LABEL: Record<string, string> = {
   RECOUNT_DIFFERENT: 'Dihitung ulang, berbeda dari saldo',
   RECOUNT_APPLIED: 'Hasil hitung ulang dipakai, saldo disesuaikan',
   RECOUNT_DISMISSED: 'Hasil hitung ulang tidak dipakai',
+  CASHIER_ACKNOWLEDGED: 'Kasir mengerti',
+  CASHIER_OBJECTED: 'Kasir keberatan',
+  SETTLED_PAID: 'Diganti kasir',
+  SETTLED_SALARY: 'Dipotong dari gaji',
+  SETTLED_WAIVED: 'Dibebaskan',
+  SETTLEMENT_REVERSED: 'Penyelesaian dibatalkan',
 };
 
 /** Teks rincian dari server memuat angka polos ("kurang 50000"); beri Rp dan titik ribuan. */
@@ -54,7 +60,7 @@ export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = 
           : opening
           ? 'Selisih ini terjadi sebelum shift dimulai, dan saldo sudah mengikuti hitungan kasir. Bila sebabnya orang lain, pilih "Bukan kesalahan kasir" dan tulis penjelasannya. Keputusan Anda dicatat di Riwayat Selisih dan tidak mengubah saldo.'
           : 'Saldo sudah mengikuti uang fisik saat shift ditutup. Keputusan Anda dicatat di Riwayat Selisih dan tidak mengubah saldo.'}{' '}
-        Keputusan "selesai" tidak bisa diubah lagi.
+        Keputusan "selesai" tidak bisa diubah lagi.{!autoClose && ' Bila dikonfirmasi sebagai selisih kasir, uang yang kurang menjadi tanggungan kasir sampai diganti, dipotong gaji, atau dibebaskan.'}
       </p>
       <div>
         <label htmlFor={noteId} className="text-xs font-bold text-[#001E36] block mb-1.5">
@@ -106,6 +112,9 @@ export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = 
 /** Kejadian yang nominalnya perlu ditulis di riwayat. */
 const WITH_AMOUNT = new Set(['DETECTED', 'RECOUNT_DIFFERENT', 'RECOUNT_APPLIED', 'CONFIRMED_CASHIER']);
 
+/** Kejadian penyelesaian: nominalnya uang, bukan selisih bertanda. */
+const isSettlement = (t: string) => t.startsWith('SETTLE');
+
 export const History: React.FC<{ entries: VarianceHistoryEntry[] }> = ({ entries }) => (
   <ol className="space-y-2">
     {entries.map((h, i) => (
@@ -113,7 +122,7 @@ export const History: React.FC<{ entries: VarianceHistoryEntry[] }> = ({ entries
         <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#00529C] shrink-0" aria-hidden="true" />
         <div className="min-w-0">
           <div className="font-bold text-slate-800">
-            {EVENT_LABEL[h.eventType] ?? h.eventType}{h.amount && WITH_AMOUNT.has(h.eventType) ? `: ${varianceText(h.amount)}` : ''}
+            {EVENT_LABEL[h.eventType] ?? h.eventType}{h.amount && isSettlement(h.eventType) ? `: ${formatIDR(h.amount)}` : h.amount && WITH_AMOUNT.has(h.eventType) ? `: ${varianceText(h.amount)}` : ''}
             <span className="font-medium text-slate-500"> · {h.occurredAt}{h.actorName ? ` · ${h.actorName}` : ' · sistem'}</span>
           </div>
           {h.note && <div className="text-slate-600 break-words">{h.note}</div>}

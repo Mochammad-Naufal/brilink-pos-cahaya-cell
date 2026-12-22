@@ -5,6 +5,7 @@ import { writeAudit } from '../common/audit.js';
 import { OUTLET_TIME_ZONE } from '../common/ledger.js';
 import { sweepOverdueShifts } from '../common/shift-sweep.js';
 import { recordVarianceEvent } from '../common/variance-events.js';
+import { debtRemainingSql, openCashierDebt } from '../common/cashier-debts.js';
 import { DatabaseService } from '../database/database.service.js';
 import type { Actor } from '../settings/services.service.js';
 import { type DateRange, addDays, dayName, fmtDate, fmtDateTimeShort, fmtTime, inRangeSql, isoDate, previousRange, resolveRange, shortDay } from './owner.dates.js';
@@ -181,7 +182,7 @@ export class OwnerService {
          JOIN journal_entries j ON j.id = l.journal_entry_id
         WHERE l.business_id = $1 AND ${inRangeSql('l.occurred_at', 2, 3)} AND ($4::uuid IS NULL OR a.outlet_id = $4)
           AND j.kind <> 'REVERSAL'
-          AND j.source_type::text NOT IN ('OPENING_BALANCE', 'ACCOUNT_TRANSFER', 'ACCOUNT_TRANSFER_REVERSAL', 'SHIFT_VARIANCE', 'SHIFT_OPENING_VARIANCE', 'DRAWER_RECOUNT', 'CASH_RECONCILIATION', 'MANUAL_ADJUSTMENT')
+          AND j.source_type::text NOT IN ('OPENING_BALANCE', 'ACCOUNT_TRANSFER', 'ACCOUNT_TRANSFER_REVERSAL', 'SHIFT_VARIANCE', 'SHIFT_OPENING_VARIANCE', 'DRAWER_RECOUNT', 'CASHIER_DEBT', 'CASHIER_DEBT_SETTLEMENT', 'CASH_RECONCILIATION', 'MANUAL_ADJUSTMENT')
           AND NOT EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.reverses_journal_id = j.id)
         GROUP BY 1`,
       [businessId, r.from, r.to, outletId],
@@ -363,7 +364,7 @@ export class OwnerService {
         ORDER BY l.seq DESC LIMIT 1000`,
       [actor.businessId, r.from, r.to, q.outletId ?? null],
     );
-    const CHANNEL: Record<string, string> = { TRANSACTION: 'Transaksi kasir', OPENING_BALANCE: 'Saldo awal', SHIFT_VARIANCE: 'Selisih tutup shift', SHIFT_OPENING_VARIANCE: 'Selisih buka shift', DRAWER_RECOUNT: 'Hitung ulang laci' };
+    const CHANNEL: Record<string, string> = { TRANSACTION: 'Transaksi kasir', OPENING_BALANCE: 'Saldo awal', SHIFT_VARIANCE: 'Selisih tutup shift', SHIFT_OPENING_VARIANCE: 'Selisih buka shift', DRAWER_RECOUNT: 'Hitung ulang laci', CASHIER_DEBT_SETTLEMENT: 'Penggantian selisih kasir' };
     return rows.map((m) => ({
       id: m.id, outletId: m.outlet_id, accountId: m.account_id, accountName: m.account_name,
       timestamp: fmtDateTimeShort(m.occurred_at), refNumber: m.journal_number, description: m.description ?? '-',
@@ -522,7 +523,20 @@ export class OwnerService {
       [actor.businessId, today, outletId],
     );
 
+    const objections = await this.db.query<{ id: string; cashier_user_id: string; full_name: string; note: string; responded_at: Date; outlet_id: string; outlet_name: string; remaining: string }>(
+      `SELECT d.id, d.cashier_user_id, u.full_name, d.response_note note, d.responded_at, o.id outlet_id, o.name outlet_name, ${debtRemainingSql('d')} remaining
+         FROM cashier_debts d JOIN users u ON u.id = d.cashier_user_id JOIN outlets o ON o.id = d.outlet_id
+        WHERE d.business_id = $1 AND d.response = 'OBJECTED' AND ${debtRemainingSql('d')} > 0 AND ($2::uuid IS NULL OR d.outlet_id = $2) ORDER BY d.responded_at DESC LIMIT 20`,
+      [actor.businessId, outletId],
+    );
+
     const attentionItems = [
+      ...objections.rows.map((d) => ({
+        id: `att-debt-${d.id}`, type: 'cashier_objection' as const, title: `${d.full_name} keberatan atas selisih`,
+        description: `Alasan: ${d.note}. Sisa tanggungan ${rp(n(d.remaining))}. Buka data kasir untuk menindaklanjuti.`,
+        outletId: d.outlet_id, outletName: d.outlet_name, severity: 'medium' as const, actionLabel: 'Buka data kasir',
+        resolved: false, timestamp: fmtDateTimeShort(d.responded_at), cashierId: d.cashier_user_id,
+      })),
       ...resets.rows.map((r) => ({
         id: `att-reset-${r.id}`, type: 'password_reset' as const, title: 'Permintaan reset password',
         description: `${r.full_name} (${r.username}) lupa password dan meminta reset sejak ${fmtDateTimeShort(r.requested_at)}.`,
@@ -619,6 +633,9 @@ export class OwnerService {
         businessId: actor.businessId, outletId: rows[0].outlet_id, shiftId, phase, eventType, cashierUserId: rows[0].cashier_user_id,
         actorUserId: actor.userId, amount, note: dto.note,
       });
+      if (eventType === 'CONFIRMED_CASHIER') {
+        await openCashierDebt(tx, actor, { outletId: rows[0].outlet_id, cashierUserId: rows[0].cashier_user_id, shiftId, phase, variance: amount });
+      }
       await writeAudit(tx, {
         ...actor, actorUserId: actor.userId, action: opening ? 'shift.opening_review' : 'shift.review', entityType: 'shift', entityId: shiftId,
         oldValues: { ownerReviewStatus: rows[0].review },
@@ -692,17 +709,25 @@ export class OwnerService {
         WHERE e.business_id = $1 AND COALESCE(e.shift_id, e.reconciliation_id) = ANY($2::uuid[]) ORDER BY e.occurred_at, e.created_at`,
       [actor.businessId, page.map((x) => x.ref)],
     )).rows;
+    const debts = page.length === 0 ? [] : (await this.db.query<{ shift_id: string; phase: string; amount: string; remaining: string; waived: string }>(
+      `SELECT d.shift_id, d.phase, d.amount, ${debtRemainingSql('d')} remaining,
+              COALESCE((SELECT sum(x.amount) FROM cashier_debt_settlements x WHERE x.debt_id = d.id AND x.method = 'WAIVED' AND x.reversed_at IS NULL), 0) waived
+         FROM cashier_debts d WHERE d.business_id = $1 AND d.shift_id = ANY($2::uuid[])`,
+      [actor.businessId, page.map((x) => x.ref)],
+    )).rows;
     const FINAL = ['CONFIRMED_CASHIER', 'NOT_CASHIER_FAULT', 'RESOLVED_LEGACY', 'APPROVED', 'DISMISSED'];
     return {
       hasMore: rows.length > PAGE,
       items: page.map((x) => {
         const own = events.filter((e) => e.ref === x.ref && e.source === x.source);
         const final = own.filter((e) => FINAL.includes(e.event_type)).at(-1);
+        const debt = debts.find((d) => d.shift_id === x.ref && d.phase === (x.source === 'SHIFT_OPENING' ? 'OPENING' : 'CLOSING') && x.source !== 'RECONCILIATION');
         return {
           id: `${x.source}-${x.ref}`, source: x.source, autoClosed: !!x.auto, occurredAt: x.occurred_at, detail: x.detail,
           amount: n(x.amount),
           /** Selisih setelah hitung ulang; hanya ada setelah keputusan akhir. */
           finalAmount: final ? n(final.amount) : null,
+          debt: debt ? { amount: n(debt.amount), remaining: n(debt.remaining), waived: n(debt.waived) } : null,
           status: final?.event_type ?? (own.some((e) => e.event_type === 'MONITORING') ? 'MONITORING' : 'PENDING'),
           history: own.map((e) => ({ eventType: e.event_type, occurredAt: fmtDateTimeShort(e.occurred_at), actorName: e.actor_name, note: e.note, amount: n(e.amount) })),
         };

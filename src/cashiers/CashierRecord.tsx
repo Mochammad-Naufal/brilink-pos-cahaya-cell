@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { History, VarianceReviewModal, varianceText } from '../components/VarianceReviewModal';
+import { settledLabel } from '../debts/debtsApi.ts';
 import { ownerApi, type CashierVariance } from '../owner/ownerApi.ts';
 import { btnAccent, btnGhost } from '../schedule/fx.tsx';
 import { hm, scheduleApi, type CashierShift, type ShiftCountLine } from '../schedule/scheduleApi.ts';
@@ -228,6 +229,11 @@ const STATUS: Record<CashierVariance['status'], { label: string; cls: string }> 
   DISMISSED: { label: 'Tidak dibukukan', cls: 'bg-slate-100 text-slate-600' },
 };
 
+/** Selisih yang menjadi tanggungan memakai status penyelesaiannya, bukan sekadar "selisih kasir". */
+const badgeOf = (v: CashierVariance) => !v.debt ? STATUS[v.status]
+  : v.debt.remaining > 0 ? { label: `Belum diselesaikan, sisa ${formatIDR(v.debt.remaining)}`, cls: 'bg-rose-100 text-rose-700' }
+  : { label: settledLabel(v.debt.amount, v.debt.waived), cls: 'bg-emerald-50 text-emerald-700' };
+
 export function VarianceHistory({ cashierId, refreshKey }: { cashierId: string; refreshKey: number }) {
   const p = usePages<CashierVariance>(async (o) => { const r = await ownerApi.cashierVariances(cashierId, o); return { hasMore: r.hasMore, rows: r.items }; }, cashierId, refreshKey);
   return (
@@ -241,7 +247,7 @@ export function VarianceHistory({ cashierId, refreshKey }: { cashierId: string; 
                 <>
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm font-bold text-[#001E36]">{v.autoClosed ? 'Lupa tutup shift' : v.amount === 0 ? 'Berbeda antar rekening' : cap(varianceText(v.amount))}</span>
-                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${STATUS[v.status].cls}`}>{STATUS[v.status].label}</span>
+                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${badgeOf(v).cls}`}>{badgeOf(v).label}</span>
                   </span>
                   <span className="mt-0.5 block text-xs text-slate-500">
                     {SOURCE[v.source]}, {dayShort(v.occurredAt)} {hm(v.occurredAt)}

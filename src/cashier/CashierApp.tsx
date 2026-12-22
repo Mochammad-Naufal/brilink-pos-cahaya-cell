@@ -13,6 +13,7 @@ import { ProfileMenu } from './ProfileMenu.tsx';
 import { ReconcileCard } from './ReconcileCard.tsx';
 import { RecountCard } from './RecountCard.tsx';
 import { ServicePicker } from './ServicePicker.tsx';
+import { DebtNotice, MyVariances } from './MyVariances.tsx';
 import { OpenShift } from './OpenShift.tsx';
 import { SummaryCards } from './SummaryCards.tsx';
 import { useMedia } from './useMedia.ts';
@@ -72,6 +73,7 @@ export function CashierApp() {
         {s && tab === 'catat' && (
           <>
             <RecountCard refreshKey={stamp} onSent={refresh} onFound={() => { if (s.drawer.balance !== null) refresh(); }} />
+            <DebtNotice refreshKey={stamp} onOpen={() => setTab('riwayat')} />
             <ReconcileCard refreshKey={stamp} />
             <div className="mx-auto max-w-3xl lg:max-w-none"><SummaryCards state={s} accounts={s.shift ? flow.data?.accounts ?? null : null} accountId={flowPick} onPickAccount={pickFlowAccount} /></div>
             {saved && (
@@ -109,7 +111,7 @@ export function CashierApp() {
           </>
         )}
 
-        {s && tab === 'riwayat' && <div className="mx-auto max-w-5xl"><HistoryView refreshKey={stamp} /></div>}
+        {s && tab === 'riwayat' && <div className="mx-auto max-w-5xl space-y-4"><MyVariances refreshKey={stamp} onResponded={() => setStamp((n) => n + 1)} /><HistoryView refreshKey={stamp} /></div>}
         {s && tab === 'jadwal' && <div className="mx-auto max-w-5xl"><ScheduleTab onOpenShift={() => setTab('catat')} /></div>}
         {s && tab === 'tutup' && (
           <div className="mx-auto max-w-3xl">
