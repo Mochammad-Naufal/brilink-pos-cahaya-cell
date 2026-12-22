@@ -34,6 +34,9 @@ export interface MyAttendance {
   summary: { present: number; late: number; absent: number };
   items: Assignment[];
 }
+/** Saldo satu rekening bank/digital sejak shift dibuka: awal + masuk - keluar = sisa (balance). */
+export interface AccountFlow { id: string; name: string; institutionName: string | null; opening: number; in: number; out: number; balance: number }
+export interface AccountsFlow { shiftOpenedAt: string | null; accounts: AccountFlow[] }
 export interface CashierOptions {
   services: { id: string; name: string; fundFlow: FundFlow; feeFollowsPrincipalAccount: boolean; tiers: FeeTier[] }[];
   accounts: { id: string; name: string; category: string; institutionName: string | null }[];
@@ -71,6 +74,7 @@ export interface CloseResult {
 export const cashierApi = {
   shift: () => apiJson<ShiftState>('/cashier/shift'),
   schedule: () => apiJson<MySchedule>('/cashier/schedule'),
+  accountsFlow: () => apiJson<AccountsFlow>('/cashier/accounts-flow'),
   calendar: (month: string) => apiJson<MyCalendar>(`/cashier/calendar?month=${month}`),
   attendance: (days = 30) => apiJson<MyAttendance>(`/cashier/attendance?days=${days}`),
   openShift: () => apiJson<ShiftState>('/cashier/shift/open', { method: 'POST' }),
