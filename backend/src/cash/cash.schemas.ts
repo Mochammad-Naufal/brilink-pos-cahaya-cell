@@ -21,7 +21,7 @@ export const submitReconciliationSchema = z.strictObject({
   counts: z
     .array(z.strictObject({ accountId: z.uuid('Kas tidak valid'), actualBalance: rupiah }))
     .min(1, 'Isi hasil hitung uang tunai')
-    .max(50),
+    .max(500, 'Terlalu banyak kas dan rekening dalam satu pencocokan'),
   note: text(300),
 });
 export type SubmitReconciliationDto = z.infer<typeof submitReconciliationSchema>;

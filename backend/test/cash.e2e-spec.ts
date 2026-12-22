@@ -56,6 +56,9 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
     Object.assign(process.env, { DATABASE_URL: url, JWT_ACCESS_SECRET: 'kunci-uji-kas-minimal-32-karakter-1234567', BCRYPT_COST: '4' });
     pool = new pg.Pool({ connectionString: url, max: 3 });
     businessId = (await pool.query(`SELECT id FROM businesses LIMIT 1`)).rows[0].id;
+    // Berkas tes lain sengaja meninggalkan laci bersaldo minus di database yang sama. Uang fisik tidak bisa minus (ditolak 400),
+    // jadi laci itu dinonaktifkan agar hasil tes ini tidak bergantung pada urutan berkas.
+    await pool.query(`UPDATE operational_accounts SET is_active = false WHERE current_balance < 0`);
     outletId = (await pool.query(`SELECT id FROM outlets LIMIT 1`)).rows[0].id;
     mainCashId = (await pool.query(`SELECT id FROM operational_accounts WHERE category = 'MAIN_CASH' AND outlet_id = $1`, [outletId])).rows[0].id;
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
