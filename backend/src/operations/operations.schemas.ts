@@ -46,3 +46,12 @@ export const closeShiftSchema = z.strictObject({
     .max(50),
 });
 export type CloseShiftDto = z.infer<typeof closeShiftSchema>;
+
+/** Hitungan awal kasir: laci sendiri, dan semua rekening bank/digital bila tidak ada kasir lain yang aktif. */
+export const openShiftSchema = z.strictObject({
+  counts: z
+    .array(z.strictObject({ accountId: z.uuid(), actualBalance: rupiah, note: text(300) }))
+    .min(1, 'Isi hasil hitung laci sebelum membuka shift')
+    .max(200),
+});
+export type OpenShiftDto = z.infer<typeof openShiftSchema>;

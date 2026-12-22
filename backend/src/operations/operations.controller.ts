@@ -3,7 +3,7 @@ import type { Request } from 'express';
 import { Roles } from '../auth/auth.decorators.js';
 import type { AuthedRequest } from '../auth/auth.guard.js';
 import type { Actor } from '../settings/services.service.js';
-import { type CloseShiftDto, type CreateTransactionDto, closeShiftSchema, createTransactionSchema } from './operations.schemas.js';
+import { type CloseShiftDto, type CreateTransactionDto, closeShiftSchema, openShiftSchema, type OpenShiftDto, createTransactionSchema } from './operations.schemas.js';
 import { ScheduleService } from '../schedule/schedule.service.js';
 import { ShiftsService } from './shifts.service.js';
 import { TransactionsService } from './transactions.service.js';
@@ -42,10 +42,14 @@ export class OperationsController {
   currentShift(@Req() req: Request) {
     return this.shifts.current(actorOf(req).userId);
   }
+  @Get('shift/opening-preview')
+  openingPreview(@Req() req: Request) {
+    return this.shifts.openingPreview(actorOf(req));
+  }
   @Post('shift/open')
   @HttpCode(201)
-  openShift(@Req() req: Request) {
-    return this.shifts.open(actorOf(req));
+  openShift(@Req() req: Request, @Body({ schema: openShiftSchema }) body: OpenShiftDto) {
+    return this.shifts.open(actorOf(req), body);
   }
   @Get('shift/closing-preview')
   closingPreview(@Req() req: Request) {

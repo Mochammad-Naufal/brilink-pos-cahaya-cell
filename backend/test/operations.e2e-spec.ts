@@ -11,6 +11,7 @@ import { checkIntegrity } from '../scripts/check-integrity.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { grantNow } from './helpers/schedule.js';
+import { openShift } from './helpers/open-shift.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const PASSWORD = 'PasswordUji-12345';
@@ -52,7 +53,7 @@ describe.skipIf(!url)('Operasional kasir (e2e)', () => {
     const c = {
       id, drawerId, token,
       grant: () => grantNow(pool, id),
-      open: () => request(http()).post('/api/v1/cashier/shift/open').set(as(token)),
+      open: () => openShift(http, token),
       shift: () => request(http()).get('/api/v1/cashier/shift').set(as(token)),
       preview: () => request(http()).get('/api/v1/cashier/shift/closing-preview').set(as(token)),
       close: (closings: object[]) => request(http()).post('/api/v1/cashier/shift/close').set(as(token)).send({ closings }),

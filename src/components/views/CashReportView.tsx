@@ -43,7 +43,7 @@ interface CashReportViewProps {
   shifts: ShiftAuditRecord[];
   mutations: AccountMutationRecord[];
   /** Owner menandai selisih shift ditinjau/selesai (penanda saja, pembukuan tidak berubah). */
-  onReviewShift: (shiftId: string, decision: ReviewDecision) => Promise<boolean>;
+  onReviewShift: (shiftId: string, decision: ReviewDecision, phase?: 'OPENING' | 'CLOSING') => Promise<boolean>;
   isLoading?: boolean;
   navigationContext?: Record<string, string | number | boolean> | null;
 }
@@ -68,10 +68,10 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
   // State untuk perbaikan audit kas (UI Only Modal & Toast)
   const [selectedDetailShift, setSelectedDetailShift] = useState<ShiftAuditRecord | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
-  const submitReview = async (decision: ReviewDecision) => {
+  const submitReview = async (decision: ReviewDecision, phase: 'OPENING' | 'CLOSING' = 'CLOSING') => {
     if (!selectedDetailShift) return;
     setReviewBusy(true);
-    const ok = await onReviewShift(selectedDetailShift.id, decision);
+    const ok = await onReviewShift(selectedDetailShift.id, decision, phase);
     setReviewBusy(false);
     if (ok) setSelectedDetailShift(null);
   };
@@ -1926,6 +1926,19 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                   </div>
                 )}
               </div>
+
+              {selectedDetailShift.hasOpeningVariance && (
+                <div className="p-3.5 bg-amber-50/50 rounded-xl border border-amber-200/80 text-xs space-y-2">
+                  <div className="font-extrabold text-amber-900">
+                    Selisih saat buka shift:{' '}
+                    {selectedDetailShift.openingReviewStatus === 'RESOLVED' ? 'Selesai' : selectedDetailShift.openingReviewStatus === 'REVIEWED' ? 'Sudah ditinjau, masih dipantau' : 'Belum ditinjau'}
+                  </div>
+                  <p className="text-slate-700 break-words">{selectedDetailShift.openingNotes}</p>
+                  {selectedDetailShift.openingReviewStatus !== 'RESOLVED' && (
+                    <VarianceDecisionForm opening busy={reviewBusy} onSubmit={(d) => void submitReview(d, 'OPENING')} />
+                  )}
+                </div>
+              )}
 
               {selectedDetailShift.status === 'closed' && selectedDetailShift.hasVariance && (
                 <div className="p-3.5 bg-rose-50/50 rounded-xl border border-rose-200/80 text-xs space-y-2">

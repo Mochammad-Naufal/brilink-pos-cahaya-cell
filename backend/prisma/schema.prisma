@@ -111,6 +111,7 @@ enum JournalSource {
   ACCOUNT_TRANSFER
   ACCOUNT_TRANSFER_REVERSAL
   SHIFT_VARIANCE
+  SHIFT_OPENING_VARIANCE
   MANUAL_ADJUSTMENT
   COMMISSION_SETTLEMENT
   FINANCE_ENTRY
@@ -328,6 +329,7 @@ model OperationalAccount {
   ledgerEntries          LedgerEntry[]
   shiftsAsDrawer         Shift[]
   shiftClosings          ShiftAccountClosing[]
+  shiftOpenings ShiftAccountOpening[]
   txAsPrincipalAccount   Transaction[]         @relation("TxPrincipalAccount")
   txAsCashAccount        Transaction[]         @relation("TxCashAccount")
   txAsFeeAccount         Transaction[]         @relation("TxFeeAccount")
@@ -373,6 +375,7 @@ model JournalEntry {
   transferJournal         AccountTransfer[]       @relation("TransferJournal")
   transferReversalJournal AccountTransfer[]       @relation("TransferReversalJournal")
   closingAdjustments      ShiftAccountClosing[]
+  shiftOpenings ShiftAccountOpening[]
 
   @@unique([businessId, journalNumber])
   @@index([sourceType, sourceId])
@@ -476,13 +479,17 @@ model Shift {
   status              ShiftStatus       @default(OPEN)
   openedAt            DateTime          @default(now()) @map("opened_at") @db.Timestamptz(6)
   closedAt            DateTime?         @map("closed_at") @db.Timestamptz(6)
-  /// Saldo laci saat shift dibuka (= saldo aktual shift sebelumnya, OD-SHIFT-02).
+  /// Uang laci saat shift dibuka: hasil hitung kasir (sejak P-39).
   openingCash         BigInt            @map("opening_cash")
   hasVariance         Boolean           @default(false) @map("has_variance")
   ownerReviewStatus   OwnerReviewStatus @default(NOT_REVIEWED) @map("owner_review_status")
   reviewedByUserId    String?           @map("reviewed_by_user_id") @db.Uuid
   reviewedAt          DateTime?         @map("reviewed_at") @db.Timestamptz(6)
   ownerReviewNote     String?           @map("owner_review_note")
+  /// Selisih hitungan awal kasir terhadap saldo sistem, dan tinjauan Owner atasnya.
+  hasOpeningVariance  Boolean           @default(false) @map("has_opening_variance")
+  openingReviewStatus OwnerReviewStatus @default(NOT_REVIEWED) @map("opening_review_status")
+  openingReviewNote   String?           @map("opening_review_note")
   /// Penugasan yang dipakai membuka shift (null untuk shift sebelum Tahap 6).
   assignmentId        String?           @map("assignment_id") @db.Uuid
   /// AUTO = ditutup sistem karena kasir lupa menutup (lewat 8 jam dari jam selesai jadwal); tanpa hitung kas.
@@ -501,6 +508,7 @@ model Shift {
   transactions  Transaction[]
   ledgerEntries LedgerEntry[]
   closings      ShiftAccountClosing[]
+  openings      ShiftAccountOpening[]
 
   @@index([businessId, outletId, openedAt])
   @@index([cashierUserId, status])
@@ -527,6 +535,27 @@ model ShiftAccountClosing {
 
   @@unique([shiftId, operationalAccountId])
   @@map("shift_account_closings")
+}
+
+/// Hitungan saldo per rekening/kas saat shift dibuka (P-39). Selisih dibukukan lewat jurnal penyesuaian.
+model ShiftAccountOpening {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shiftId               String   @map("shift_id") @db.Uuid
+  operationalAccountId  String   @map("operational_account_id") @db.Uuid
+  expectedBalance       BigInt   @map("expected_balance")
+  actualBalance         BigInt   @map("actual_balance")
+  /// actual - expected (negatif = kurang, positif = lebih).
+  variance              BigInt
+  note                  String?
+  adjustmentJournalId   String?  @map("adjustment_journal_id") @db.Uuid
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  shift              Shift              @relation(fields: [shiftId], references: [id])
+  operationalAccount OperationalAccount @relation(fields: [operationalAccountId], references: [id])
+  adjustmentJournal  JournalEntry?      @relation(fields: [adjustmentJournalId], references: [id])
+
+  @@unique([shiftId, operationalAccountId])
+  @@map("shift_account_openings")
 }
 
 // ───────────────────────── Transaksi ─────────────────────────
@@ -962,7 +991,7 @@ model VarianceEvent {
   id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   businessId       String   @map("business_id") @db.Uuid
   outletId         String   @map("outlet_id") @db.Uuid
-  /// SHIFT atau RECONCILIATION.
+  /// SHIFT (tutup shift), SHIFT_OPENING (buka shift), atau RECONCILIATION.
   source           String
   shiftId          String?  @map("shift_id") @db.Uuid
   reconciliationId String?  @map("reconciliation_id") @db.Uuid

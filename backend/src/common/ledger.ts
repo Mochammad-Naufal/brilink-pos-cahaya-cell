@@ -131,7 +131,7 @@ export interface PostJournalInput {
   businessId: string;
   outletId: string;
   kind: 'STANDARD' | 'ADJUSTMENT' | 'REVERSAL';
-  source: 'TRANSACTION' | 'SHIFT_VARIANCE' | 'COMMISSION_SETTLEMENT' | 'FINANCE_ENTRY' | 'FINANCE_ENTRY_REVERSAL' | 'ACCOUNT_TRANSFER' | 'CASH_RECONCILIATION';
+  source: 'TRANSACTION' | 'SHIFT_VARIANCE' | 'SHIFT_OPENING_VARIANCE' | 'COMMISSION_SETTLEMENT' | 'FINANCE_ENTRY' | 'FINANCE_ENTRY_REVERSAL' | 'ACCOUNT_TRANSFER' | 'CASH_RECONCILIATION';
   sourceId: string;
   /** Tanggal jurnal (YYYY-MM-DD, zona outlet). Kosong = hari ini. */
   entryDate?: string;

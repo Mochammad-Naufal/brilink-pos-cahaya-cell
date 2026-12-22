@@ -105,8 +105,8 @@ export function evaluateActionPriority(
         severity: 'high',
         priorityWeight: 3,
         label: 'Tinggi',
-        conditionSummary: 'Ditemukan ketidaksesuaian fisik kas saat tutup shift',
-        urgencyReason: `Ditemukan ${varianceDirection} sebesar ${formattedVariance} terhadap catatan sistem POS pada rekonsiliasi ${item.shiftName || 'tutup shift'}. Memerlukan audit dan investigasi segera oleh Owner sebelum pembukuan resmi ditutup.`,
+        conditionSummary: `Hitungan kasir berbeda dari saldo sistem saat ${item.phase === 'OPENING' ? 'buka' : 'tutup'} shift`,
+        urgencyReason: `Ditemukan ${varianceDirection} sebesar ${formattedVariance} terhadap catatan sistem POS saat ${item.phase === 'OPENING' ? 'buka' : 'tutup'} ${item.shiftName || 'shift'}. Memerlukan audit dan investigasi segera oleh Owner sebelum pembukuan resmi ditutup.`,
         factors: {
           varianceAmount: variance,
           currentCash: item.actualCash,

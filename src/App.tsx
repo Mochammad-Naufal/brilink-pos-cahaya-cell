@@ -154,9 +154,9 @@ export default function App() {
   const failMessage = (e: unknown) => (e instanceof Error ? e.message : 'Terjadi kesalahan. Coba lagi.');
 
   /** Keputusan Owner atas selisih shift. Mengembalikan true bila tersimpan. Pembukuan tidak berubah. */
-  const handleReviewShift = async (shiftId: string, decision: ReviewDecision): Promise<boolean> => {
+  const handleReviewShift = async (shiftId: string, decision: ReviewDecision, phase?: 'OPENING' | 'CLOSING'): Promise<boolean> => {
     try {
-      await ownerApi.reviewShift(shiftId, decision);
+      await ownerApi.reviewShift(shiftId, decision, phase);
       setNotice(null);
       await reload();
       return true;
@@ -167,7 +167,7 @@ export default function App() {
   };
 
   const [reviewingVariance, setReviewingVariance] = useState<OwnerActionItem | null>(null);
-  /** Membuka modal Tinjau untuk satu selisih; item lonceng "att-var-<shift>" dicocokkan ke "var-<shift>" di daftar tindakan. */
+  /** Membuka modal Tinjau untuk satu selisih; item lonceng "att-<id>" dicocokkan ke "<id>" di daftar tindakan. */
   const openVarianceReview = (actionItemId: string) => {
     const found = actionItems.find((a) => a.id === actionItemId);
     if (found) setReviewingVariance(found);
@@ -321,7 +321,7 @@ export default function App() {
                         onClick={() => {
                           setShowNotifications(false);
                           if (isReset) handleOwnerNavigate('cashiers', { targetTab: 'cashiers', focusCashierId: item.cashierId ?? '' });
-                          else if (item.id.startsWith('att-var-')) openVarianceReview(`var-${item.id.slice('att-var-'.length)}`);
+                          else if (item.id.startsWith('att-var-') || item.id.startsWith('att-varo-')) openVarianceReview(item.id.slice('att-'.length));
                           else handleOwnerNavigate('reports', { targetTab: 'shifts' });
                         }}
                         className="px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-bold text-white bg-[#FF6600] hover:bg-[#E55C00] active:scale-95 rounded-md sm:rounded-lg transition-all inline-flex items-center gap-1 shadow-2xs cursor-pointer ml-auto shrink-0"

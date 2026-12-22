@@ -10,6 +10,7 @@ import { checkIntegrity } from '../scripts/check-integrity.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { grantNow } from './helpers/schedule.js';
+import { openShift } from './helpers/open-shift.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const PASSWORD = 'PasswordUji-12345';
@@ -46,7 +47,7 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
       status: () => get('/cashier/reconciliation/status', token),
       preview: () => get('/cashier/reconciliation/preview', token),
       submit: (counts: object[], extra: object = {}) => post('/cashier/reconciliation', { idempotencyKey: randomUUID(), counts, ...extra }, token),
-      openShift: () => post('/cashier/shift/open', {}, token),
+      openShift: () => openShift(http, token),
     };
   }
   const grant = (cashierUserId: string, extra: object = {}) => post('/cash/permits', { cashierUserId, ...extra });

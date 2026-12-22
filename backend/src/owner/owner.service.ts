@@ -181,7 +181,7 @@ export class OwnerService {
          JOIN journal_entries j ON j.id = l.journal_entry_id
         WHERE l.business_id = $1 AND ${inRangeSql('l.occurred_at', 2, 3)} AND ($4::uuid IS NULL OR a.outlet_id = $4)
           AND j.kind <> 'REVERSAL'
-          AND j.source_type::text NOT IN ('OPENING_BALANCE', 'ACCOUNT_TRANSFER', 'ACCOUNT_TRANSFER_REVERSAL', 'SHIFT_VARIANCE', 'CASH_RECONCILIATION', 'MANUAL_ADJUSTMENT')
+          AND j.source_type::text NOT IN ('OPENING_BALANCE', 'ACCOUNT_TRANSFER', 'ACCOUNT_TRANSFER_REVERSAL', 'SHIFT_VARIANCE', 'SHIFT_OPENING_VARIANCE', 'CASH_RECONCILIATION', 'MANUAL_ADJUSTMENT')
           AND NOT EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.reverses_journal_id = j.id)
         GROUP BY 1`,
       [businessId, r.from, r.to, outletId],
@@ -294,9 +294,12 @@ export class OwnerService {
       id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date; closed_at: Date | null;
       status: 'OPEN' | 'CLOSED'; close_type: 'MANUAL' | 'AUTO'; opening_cash: string; has_variance: boolean; review: string; review_note: string | null;
       drawer_balance: string; cash_in: string; cash_out: string; drawer_expected: string | null; drawer_actual: string | null; total_variance: string | null;
-      notes: string | null;
+      notes: string | null; has_opening_variance: boolean; opening_review: string; opening_notes: string | null;
     }>(
       `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at, s.closed_at, s.status, s.close_type, s.opening_cash,
+              s.has_opening_variance, s.opening_review_status opening_review,
+              (SELECT string_agg(a.name || ': ' || CASE WHEN c.variance < 0 THEN 'kurang ' ELSE 'lebih ' END || abs(c.variance)::text || ' (' || c.note || ')', '; ' ORDER BY a.name)
+                 FROM shift_account_openings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id AND c.variance <> 0) opening_notes,
               s.has_variance, s.owner_review_status review, s.owner_review_note review_note, d.current_balance drawer_balance,
               COALESCE((SELECT sum(l.amount) FROM ledger_entries l WHERE l.shift_id = s.id AND l.operational_account_id = s.cash_drawer_account_id AND l.side = 'DEBIT'), 0) cash_in,
               COALESCE((SELECT sum(l.amount) FROM ledger_entries l WHERE l.shift_id = s.id AND l.operational_account_id = s.cash_drawer_account_id AND l.side = 'CREDIT'), 0) cash_out,
@@ -338,6 +341,9 @@ export class OwnerService {
         notes: s.close_type === 'AUTO' ? 'Ditutup otomatis oleh sistem: kasir tidak menutup shift. Kas belum dihitung fisik.' : s.notes ? `Selisih — ${s.notes}` : s.review_note ?? undefined,
         hasVariance: s.has_variance,
         ownerReviewStatus: s.review,
+        hasOpeningVariance: s.has_opening_variance,
+        openingReviewStatus: s.opening_review,
+        openingNotes: s.opening_notes ?? undefined,
       };
     });
   }
@@ -357,7 +363,7 @@ export class OwnerService {
         ORDER BY l.seq DESC LIMIT 1000`,
       [actor.businessId, r.from, r.to, q.outletId ?? null],
     );
-    const CHANNEL: Record<string, string> = { TRANSACTION: 'Transaksi kasir', OPENING_BALANCE: 'Saldo awal', SHIFT_VARIANCE: 'Selisih tutup shift' };
+    const CHANNEL: Record<string, string> = { TRANSACTION: 'Transaksi kasir', OPENING_BALANCE: 'Saldo awal', SHIFT_VARIANCE: 'Selisih tutup shift', SHIFT_OPENING_VARIANCE: 'Selisih buka shift' };
     return rows.map((m) => ({
       id: m.id, outletId: m.outlet_id, accountId: m.account_id, accountName: m.account_name,
       timestamp: fmtDateTimeShort(m.occurred_at), refNumber: m.journal_number, description: m.description ?? '-',
@@ -413,17 +419,37 @@ export class OwnerService {
       [actor.businessId, today, outletId],
     );
 
+    // Selisih yang ditemukan saat BUKA shift (hitungan awal kasir). Bisa ditinjau walau shiftnya masih berjalan.
+    const openingVar = await this.db.query<{
+      id: string; outlet_id: string; outlet_name: string; cashier_name: string; username: string; opened_at: Date;
+      review: string; review_note: string | null; total_variance: string; expected: string; actual: string; detail: string; cashier_note: string;
+    }>(
+      `SELECT s.id, o.id outlet_id, o.name outlet_name, u.full_name cashier_name, u.username, s.opened_at,
+              s.opening_review_status review, s.opening_review_note review_note, dc.expected_balance expected, dc.actual_balance actual, t.*
+         FROM shifts s JOIN users u ON u.id = s.cashier_user_id JOIN outlets o ON o.id = s.outlet_id
+         JOIN shift_account_openings dc ON dc.shift_id = s.id AND dc.operational_account_id = s.cash_drawer_account_id
+         CROSS JOIN LATERAL (
+           SELECT sum(c.variance) total_variance,
+                  string_agg(a.name || ' ' || CASE WHEN c.variance < 0 THEN 'kurang ' ELSE 'lebih ' END || abs(c.variance)::text, ', ' ORDER BY a.name) detail,
+                  string_agg(a.name || ': ' || c.note, '; ' ORDER BY a.name) cashier_note
+             FROM shift_account_openings c JOIN operational_accounts a ON a.id = c.operational_account_id WHERE c.shift_id = s.id AND c.variance <> 0) t
+        WHERE s.business_id = $1 AND s.has_opening_variance AND s.opening_review_status <> 'RESOLVED' AND ($2::uuid IS NULL OR s.outlet_id = $2)
+        ORDER BY s.opened_at DESC LIMIT 50`,
+      [actor.businessId, outletId],
+    );
+
     // Riwayat kejadian tiap selisih (muncul, ditinjau, dikonfirmasi), terlama dulu.
-    const histRows = variance.rows.length === 0 ? [] : (await this.db.query<{ shift_id: string; event_type: string; occurred_at: Date; actor_name: string | null; note: string | null }>(
-      `SELECT e.shift_id, e.event_type, e.occurred_at, u.full_name actor_name, e.note
+    const histIds = [...variance.rows, ...openingVar.rows].map((v) => v.id);
+    const histRows = histIds.length === 0 ? [] : (await this.db.query<{ shift_id: string; source: string; event_type: string; occurred_at: Date; actor_name: string | null; note: string | null }>(
+      `SELECT e.shift_id, e.source, e.event_type, e.occurred_at, u.full_name actor_name, e.note
          FROM variance_events e LEFT JOIN users u ON u.id = e.actor_user_id
         WHERE e.business_id = $1 AND e.shift_id = ANY($2::uuid[]) ORDER BY e.occurred_at, e.created_at`,
-      [actor.businessId, variance.rows.map((v) => v.id)],
+      [actor.businessId, histIds],
     )).rows;
-    const historyOf = (shiftId: string) => histRows.filter((h) => h.shift_id === shiftId)
+    const historyOf = (shiftId: string, source: 'SHIFT' | 'SHIFT_OPENING') => histRows.filter((h) => h.shift_id === shiftId && h.source === source)
       .map((h) => ({ eventType: h.event_type, occurredAt: fmtDateTimeShort(h.occurred_at), actorName: h.actor_name, note: h.note }));
 
-    const actionItems = variance.rows.map((v) => {
+    const closingItems = variance.rows.map((v) => {
       // amount/variance = total selisih semua rekening yang dihitung; systemCash/actualCash = hitungan laci kasir.
       const sys = n(v.expected);
       const act = n(v.actual);
@@ -432,6 +458,7 @@ export class OwnerService {
       return {
         id: `var-${v.id}`,
         type: 'cash_variance' as const,
+        phase: 'CLOSING' as 'OPENING' | 'CLOSING',
         closeType: v.close_type,
         title: auto ? 'Kasir lupa menutup shift' : 'Selisih saat tutup shift',
         description: auto
@@ -451,11 +478,35 @@ export class OwnerService {
         varianceDetail: v.detail ?? undefined,
         cashierNote: v.cashier_note ?? undefined,
         reviewNote: v.review_note ?? undefined,
-        history: historyOf(v.id),
+        history: historyOf(v.id, 'SHIFT'),
         targetNavigation: 'reports' as const,
         contextPayload: { targetTab: 'shifts', statusFilter: 'discrepancy', shiftId: v.id },
       };
     });
+
+    const openingItems: typeof closingItems = openingVar.rows.map((v) => {
+      const diff = n(v.total_variance);
+      return {
+        id: `varo-${v.id}`,
+        type: 'cash_variance' as const,
+        phase: 'OPENING' as const,
+        closeType: 'MANUAL' as const,
+        title: 'Selisih saat buka shift',
+        description: `Saat membuka shift, hitungan ${v.cashier_name} ${diff === 0 ? 'berbeda' : `${diff < 0 ? 'kurang' : 'lebih'} ${rp(diff)}`} dari saldo sistem. ${v.detail}`,
+        cashierName: v.cashier_name, cashierCode: v.username, outletId: v.outlet_id, outletName: v.outlet_name,
+        severity: Math.abs(diff) >= 100_000 ? ('high' as const) : Math.abs(diff) >= 20_000 ? ('medium' as const) : ('low' as const),
+        status: v.review === 'NOT_REVIEWED' ? ('pending' as const) : ('investigated' as const),
+        submittedAt: fmtDateTimeShort(v.opened_at),
+        shiftName: `Shift ${shiftLabel(v.opened_at)}`,
+        amount: diff, variance: diff, systemCash: n(v.expected), actualCash: n(v.actual),
+        reason: v.review_note ?? v.detail,
+        shiftId: v.id, varianceDetail: v.detail, cashierNote: v.cashier_note, reviewNote: v.review_note ?? undefined,
+        history: historyOf(v.id, 'SHIFT_OPENING'),
+        targetNavigation: 'reports' as const,
+        contextPayload: { targetTab: 'shifts', statusFilter: 'discrepancy', shiftId: v.id },
+      };
+    });
+    const actionItems = [...openingItems, ...closingItems];
 
     const attentionItems = [
       ...resets.rows.map((r) => ({
@@ -465,7 +516,7 @@ export class OwnerService {
         resolved: false, timestamp: fmtTime(r.requested_at), cashierId: r.user_id,
       })),
       ...actionItems.filter((a) => a.status === 'pending').map((a) => ({
-        id: `att-${a.id}`, type: 'reconciliation' as const, title: a.closeType === 'AUTO' ? a.title : `Selisih ${rp(a.variance)} (${a.variance < 0 ? 'kurang' : 'lebih'})`,
+        id: `att-${a.id}`, type: 'reconciliation' as const, title: a.closeType === 'AUTO' ? a.title : `Selisih ${a.phase === 'OPENING' ? 'buka shift' : 'tutup shift'} ${rp(a.variance)} (${a.variance < 0 ? 'kurang' : 'lebih'})`,
         description: a.description, outletId: a.outletId, outletName: a.outletName, amount: a.variance,
         severity: a.severity, actionLabel: 'Tinjau selisih', resolved: false, timestamp: a.submittedAt,
       })),
@@ -512,32 +563,41 @@ export class OwnerService {
    * Pembukuan tidak berubah (selisih sudah dibukukan saat shift ditutup). Setiap keputusan menambah satu baris Riwayat Selisih.
    * Keputusan "selesai" bersifat final.
    */
-  async reviewShift(actor: Actor, shiftId: string, dto: ReviewShiftDto) {
+  async reviewShift(actor: Actor, shiftId: string, dto: ReviewShiftDto, phase: 'OPENING' | 'CLOSING' = 'CLOSING') {
+    const opening = phase === 'OPENING';
     assertUuid(shiftId, 'Shift tidak valid.');
     await this.db.transaction(async (tx) => {
-      const { rows } = await tx.query<{ status: string; has_variance: boolean; close_type: string; owner_review_status: string; outlet_id: string; cashier_user_id: string; total_variance: string | null }>(
-        `SELECT s.status, s.has_variance, s.close_type, s.owner_review_status, s.outlet_id, s.cashier_user_id,
-                (SELECT sum(c.variance) FROM shift_account_closings c WHERE c.shift_id = s.id) total_variance
+      const { rows } = await tx.query<{ status: string; has_variance: boolean; close_type: string; review: string; outlet_id: string; cashier_user_id: string; total_variance: string | null }>(
+        `SELECT s.status, s.close_type, s.outlet_id, ${opening ? 's.has_opening_variance has_variance, s.opening_review_status review' : 's.has_variance, s.owner_review_status review'}, s.cashier_user_id,
+                (SELECT sum(c.variance) FROM ${opening ? 'shift_account_openings' : 'shift_account_closings'} c WHERE c.shift_id = s.id) total_variance
            FROM shifts s WHERE s.id = $1 AND s.business_id = $2 FOR UPDATE OF s`,
         [shiftId, actor.businessId],
       );
       if (!rows[0]) throw appError(404, 'SHIFT_NOT_FOUND', 'Shift tidak ditemukan.');
-      if (rows[0].status !== 'CLOSED') throw appError(409, 'SHIFT_NOT_CLOSED', 'Shift yang masih berjalan belum bisa ditinjau.');
-      if (!rows[0].has_variance && rows[0].close_type !== 'AUTO') throw appError(409, 'NO_VARIANCE', 'Shift ini tidak memiliki selisih yang perlu ditinjau.');
-      if (rows[0].owner_review_status === 'RESOLVED') throw appError(409, 'ALREADY_RESOLVED', 'Selisih ini sudah diselesaikan dan tidak bisa diubah.');
-      await tx.query(
-        `UPDATE shifts SET owner_review_status = $3::"OwnerReviewStatus", reviewed_by_user_id = $4, reviewed_at = now(), owner_review_note = $5, updated_at = now()
-          WHERE id = $1 AND business_id = $2`,
-        [shiftId, actor.businessId, dto.status, actor.userId, dto.note?.trim() || null],
-      );
+      if (!opening && rows[0].status !== 'CLOSED') throw appError(409, 'SHIFT_NOT_CLOSED', 'Shift yang masih berjalan belum bisa ditinjau.');
+      if (!rows[0].has_variance && (opening || rows[0].close_type !== 'AUTO')) throw appError(409, 'NO_VARIANCE', 'Shift ini tidak memiliki selisih yang perlu ditinjau.');
+      if (rows[0].review === 'RESOLVED') throw appError(409, 'ALREADY_RESOLVED', 'Selisih ini sudah diselesaikan dan tidak bisa diubah.');
+      if (opening) {
+        // Siapa dan kapan meninjau tersimpan di Riwayat Selisih (variance_events) di bawah.
+        await tx.query(
+          `UPDATE shifts SET opening_review_status = $3::"OwnerReviewStatus", opening_review_note = $4, updated_at = now() WHERE id = $1 AND business_id = $2`,
+          [shiftId, actor.businessId, dto.status, dto.note?.trim() || null],
+        );
+      } else {
+        await tx.query(
+          `UPDATE shifts SET owner_review_status = $3::"OwnerReviewStatus", reviewed_by_user_id = $4, reviewed_at = now(), owner_review_note = $5, updated_at = now()
+            WHERE id = $1 AND business_id = $2`,
+          [shiftId, actor.businessId, dto.status, actor.userId, dto.note?.trim() || null],
+        );
+      }
       const eventType = dto.status === 'REVIEWED' ? 'MONITORING' : dto.outcome === 'CASHIER_FAULT' ? 'CONFIRMED_CASHIER' : 'NOT_CASHIER_FAULT';
       await recordVarianceEvent(tx, {
-        businessId: actor.businessId, outletId: rows[0].outlet_id, shiftId, eventType, cashierUserId: rows[0].cashier_user_id,
+        businessId: actor.businessId, outletId: rows[0].outlet_id, shiftId, phase, eventType, cashierUserId: rows[0].cashier_user_id,
         actorUserId: actor.userId, amount: n(rows[0].total_variance), note: dto.note,
       });
       await writeAudit(tx, {
-        ...actor, actorUserId: actor.userId, action: 'shift.review', entityType: 'shift', entityId: shiftId,
-        oldValues: { ownerReviewStatus: rows[0].owner_review_status },
+        ...actor, actorUserId: actor.userId, action: opening ? 'shift.opening_review' : 'shift.review', entityType: 'shift', entityId: shiftId,
+        oldValues: { ownerReviewStatus: rows[0].review },
         newValues: { ownerReviewStatus: dto.status, outcome: dto.outcome ?? null, note: dto.note?.trim() || null },
       });
     });

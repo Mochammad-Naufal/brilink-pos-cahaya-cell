@@ -66,6 +66,9 @@ export interface CreateTransactionBody {
   refNumber?: string; customerName: string; customerPhone: string; destinationAccount?: string; destinationName?: string; notes?: string;
 }
 export interface ClosingLine { accountId: string; name: string; category: string; expectedBalance: number }
+/** Kas/rekening yang dihitung kasir sebelum buka shift. Laci selalu yang pertama. */
+export type OpeningLine = ClosingLine;
+export interface OpeningPreview { othersActive: boolean; accounts: OpeningLine[] }
 export interface CloseResult {
   shiftId: string; hasVariance: boolean;
   closings: { accountId: string; name: string; expectedBalance: number; actualBalance: number; variance: number; note: string | null }[];
@@ -77,7 +80,9 @@ export const cashierApi = {
   accountsFlow: () => apiJson<AccountsFlow>('/cashier/accounts-flow'),
   calendar: (month: string) => apiJson<MyCalendar>(`/cashier/calendar?month=${month}`),
   attendance: (days = 30) => apiJson<MyAttendance>(`/cashier/attendance?days=${days}`),
-  openShift: () => apiJson<ShiftState>('/cashier/shift/open', { method: 'POST' }),
+  openingPreview: () => apiJson<OpeningPreview>('/cashier/shift/opening-preview'),
+  openShift: (counts: { accountId: string; actualBalance: number; note?: string }[]) =>
+    apiJson<ShiftState>('/cashier/shift/open', { method: 'POST', body: { counts } }),
   options: () => apiJson<CashierOptions>('/cashier/options'),
   create: (b: CreateTransactionBody) =>
     apiJson<{ transaction: TransactionView; duplicate: boolean; warnings: string[] }>('/cashier/transactions', { method: 'POST', body: b }),

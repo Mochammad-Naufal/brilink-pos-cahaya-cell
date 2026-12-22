@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../auth/api.ts';
-import { Card, ErrorNote, btnPrimary, errorText, rupiah, useLoad } from '../settings/ui.tsx';
+import { Card, ErrorNote, rupiah, useLoad } from '../settings/ui.tsx';
 import { ScheduleTab } from './ScheduleTab.tsx';
 import { HistoryView } from './HistoryView.tsx';
 import { CloseShift } from './CloseShift.tsx';
@@ -13,62 +12,13 @@ import { CashierNav, type Tab } from './CashierNav.tsx';
 import { ProfileMenu } from './ProfileMenu.tsx';
 import { ReconcileCard } from './ReconcileCard.tsx';
 import { ServicePicker } from './ServicePicker.tsx';
+import { OpenShift } from './OpenShift.tsx';
 import { SummaryCards } from './SummaryCards.tsx';
 import { useMedia } from './useMedia.ts';
 
 const WARNINGS: Record<string, string> = {
   CASH_BALANCE_NEGATIVE: 'Saldo kas yang dipakai menjadi minus. Transaksi tetap tercatat; periksa uang fisiknya.',
 };
-
-/** Absen + buka shift: hanya aktif pada jadwal kasir (mulai 30 menit sebelum jam mulai). */
-function StartShift({ balance, recentAutoClose, onOpened }: { balance: number; recentAutoClose: boolean; onOpened: () => Promise<void> }) {
-  const sched = useLoad(() => cashierApi.schedule());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Muat ulang tiap 30 detik agar tombol aktif sendiri saat jendela absen terbuka.
-  useEffect(() => {
-    const t = setInterval(() => void sched.reload(), 30_000);
-    return () => clearInterval(t);
-  }, [sched.reload]);
-  const s = sched.data;
-
-  async function open() {
-    setBusy(true); setError(null);
-    try { await cashierApi.openShift(); await onOpened(); } catch (e) { setError(e instanceof ApiError ? e.message : errorText(e)); void sched.reload(); } finally { setBusy(false); }
-  }
-
-  return (
-    <>
-      {recentAutoClose && (
-        <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Shift Anda sebelumnya <b>ditutup otomatis oleh sistem</b> karena tidak ditutup setelah jadwalnya berakhir. Kas laci tercatat menurut sistem dan Owner akan meninjaunya.
-        </p>
-      )}
-      <Card className="space-y-3">
-        <h1 className="text-base font-extrabold text-[#001E36]">Absen &amp; Buka Shift</h1>
-        <ErrorNote text={sched.error} />
-        {!s && !sched.error && <p className="text-sm text-slate-500">Memuat jadwal…</p>}
-        {s?.canOpen && s.assignment && (
-          <>
-            <p className="text-sm text-slate-600">
-              Jadwal Anda sekarang: <b>{s.assignment.name}</b>, {hm(s.assignment.startAt)}–{hm(s.assignment.endAt)} WIB.
-              {s.assignment.lateMinutes > 0 && <span className="text-amber-700"> Anda terlambat {s.assignment.lateMinutes} menit; keterlambatan dicatat.</span>}
-            </p>
-            <p className="text-xs text-slate-500">Kas awal dihitung dari saldo laci saat ini:</p>
-            <p className="text-2xl font-extrabold text-[#001E36]">{rupiah(balance)}</p>
-          </>
-        )}
-        {s && !s.canOpen && (
-          <p role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">{s.reason?.message}</p>
-        )}
-        <ErrorNote text={error} />
-        <button className={`${btnPrimary} w-full py-3`} disabled={busy || !s?.canOpen} onClick={() => void open()}>
-          {busy ? 'Memproses…' : s?.canOpen ? 'Absen & Buka Shift' : 'Belum bisa absen'}
-        </button>
-      </Card>
-    </>
-  );
-}
 
 export function CashierApp() {
   const state = useLoad(() => cashierApi.shift());
@@ -132,7 +82,7 @@ export function CashierApp() {
                 <button onClick={() => setSaved(null)} aria-label="Tutup pemberitahuan" className="rounded-full p-1 text-emerald-700 hover:bg-emerald-100">✕</button>
               </div>
             )}
-            {!s.shift && <div className="mx-auto max-w-3xl space-y-3"><StartShift balance={s.drawer.balance} recentAutoClose={!!s.recentAutoClose} onOpened={state.reload} /></div>}
+            {!s.shift && <div className="mx-auto max-w-3xl space-y-3"><OpenShift recentAutoClose={!!s.recentAutoClose} onOpened={async () => { await state.reload(); setStamp((n) => n + 1); }} /></div>}
             {s.shift && (
               <>
                 {s.shift.assignment && (

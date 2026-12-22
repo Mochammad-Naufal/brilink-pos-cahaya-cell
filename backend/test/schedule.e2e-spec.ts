@@ -11,6 +11,7 @@ import { checkIntegrity } from '../scripts/check-integrity.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { grantNow } from './helpers/schedule.js';
+import { openShift } from './helpers/open-shift.js';
 
 import { deflateSync } from 'node:zlib';
 const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -54,7 +55,7 @@ describe.skipIf(!url)('Jadwal shift dan absensi (e2e)', () => {
     const token = await loginAs(username);
     return {
       id, drawerId, token,
-      open: () => request(http()).post('/api/v1/cashier/shift/open').set(as(token)),
+      open: () => openShift(http, token),
       shift: () => request(http()).get('/api/v1/cashier/shift').set(as(token)),
       schedule: () => request(http()).get('/api/v1/cashier/schedule').set(as(token)),
       calendar: (q = '') => request(http()).get(`/api/v1/cashier/calendar${q}`).set(as(token)),

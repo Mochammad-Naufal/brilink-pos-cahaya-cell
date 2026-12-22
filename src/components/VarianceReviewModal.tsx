@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, ReceiptText, X } from 'lucide-react';
 import type { OwnerActionItem, VarianceHistoryEntry } from '../types/dashboard';
 import type { ReviewDecision } from '../owner/ownerApi';
@@ -14,13 +14,16 @@ const EVENT_LABEL: Record<string, string> = {
 interface DecisionFormProps {
   /** true bila kasir lupa menutup shift (tidak ada hitungan kas fisik). */
   autoClose?: boolean;
+  /** true bila selisih ditemukan saat buka shift, sehingga belum tentu terkait kasir yang membuka. */
+  opening?: boolean;
   busy: boolean;
   onSubmit: (decision: ReviewDecision) => void;
 }
 
 /** Tiga keputusan Owner atas satu selisih shift. Dipakai di modal Tinjau dan di rincian Laporan Kas. */
-export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = false, busy, onSubmit }) => {
+export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = false, opening = false, busy, onSubmit }) => {
   const [note, setNote] = useState('');
+  const noteId = useId();
   const trimmed = note.trim();
   const submit = (d: Omit<ReviewDecision, 'note'>) => onSubmit({ ...d, ...(trimmed ? { note: trimmed } : {}) });
 
@@ -29,15 +32,17 @@ export const VarianceDecisionForm: React.FC<DecisionFormProps> = ({ autoClose = 
       <p className="text-[11px] text-slate-500 leading-relaxed">
         {autoClose
           ? 'Sistem menutup shift ini otomatis dan saldo laci tercatat menurut sistem. Keputusan Anda dicatat di Riwayat Selisih dan tidak mengubah saldo.'
+          : opening
+          ? 'Selisih ini terjadi sebelum shift dimulai, dan saldo sudah mengikuti hitungan kasir. Bila sebabnya orang lain, pilih "Bukan kesalahan kasir" dan tulis penjelasannya. Keputusan Anda dicatat di Riwayat Selisih dan tidak mengubah saldo.'
           : 'Saldo sudah mengikuti uang fisik saat shift ditutup. Keputusan Anda dicatat di Riwayat Selisih dan tidak mengubah saldo.'}{' '}
         Keputusan "selesai" tidak bisa diubah lagi.
       </p>
       <div>
-        <label htmlFor="variance-note" className="text-xs font-bold text-[#001E36] block mb-1.5">
+        <label htmlFor={noteId} className="text-xs font-bold text-[#001E36] block mb-1.5">
           Catatan Owner <span className="text-slate-400 font-normal">(wajib bila bukan kesalahan kasir)</span>
         </label>
         <textarea
-          id="variance-note"
+          id={noteId}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           maxLength={300}
@@ -98,7 +103,7 @@ const History: React.FC<{ entries: VarianceHistoryEntry[] }> = ({ entries }) => 
 interface ModalProps {
   item: OwnerActionItem | null;
   /** Mengembalikan true bila keputusan tersimpan, supaya modal ditutup. */
-  onDecide: (shiftId: string, decision: ReviewDecision) => Promise<boolean>;
+  onDecide: (shiftId: string, decision: ReviewDecision, phase?: 'OPENING' | 'CLOSING') => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -111,7 +116,7 @@ export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onCl
 
   const decide = async (d: ReviewDecision) => {
     setBusy(true);
-    const ok = await onDecide(item.shiftId!, d);
+    const ok = await onDecide(item.shiftId!, d, item.phase);
     setBusy(false);
     if (ok) onClose();
   };
@@ -163,7 +168,7 @@ export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onCl
                 <div className="bg-white p-2.5 rounded-xl border border-slate-100">
                   <span className="text-[10px] text-slate-400 block font-medium">Selisih seluruh rekening</span>
                   <span className="text-xs sm:text-[13px] font-bold block mt-0.5 tabular-nums text-rose-600">
-                    {variance < 0 ? 'Kurang ' : 'Lebih '}{formatIDR(Math.abs(variance))}
+                    {variance === 0 ? 'Saling menutup' : `${variance < 0 ? 'Kurang ' : 'Lebih '}${formatIDR(Math.abs(variance))}`}
                   </span>
                   <span className="text-[9px] text-slate-500 block truncate mt-0.5">Sudah masuk pembukuan</span>
                 </div>
@@ -203,7 +208,7 @@ export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onCl
             </div>
           )}
 
-          <VarianceDecisionForm autoClose={auto} busy={busy} onSubmit={(d) => void decide(d)} />
+          <VarianceDecisionForm autoClose={auto} opening={item.phase === 'OPENING'} busy={busy} onSubmit={(d) => void decide(d)} />
         </div>
 
         <div className="p-3 bg-slate-50/90 border-t border-slate-100 flex justify-end shrink-0">

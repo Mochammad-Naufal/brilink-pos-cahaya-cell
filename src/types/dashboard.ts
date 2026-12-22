@@ -136,6 +136,10 @@ export interface ShiftAuditRecord {
   hasVariance?: boolean;
   /** Status tinjauan Owner: NOT_REVIEWED | REVIEWED | RESOLVED. */
   ownerReviewStatus?: 'NOT_REVIEWED' | 'REVIEWED' | 'RESOLVED';
+  /** Selisih hitungan kasir saat buka shift, tinjauannya, dan rinciannya. */
+  hasOpeningVariance?: boolean;
+  openingReviewStatus?: 'NOT_REVIEWED' | 'REVIEWED' | 'RESOLVED';
+  openingNotes?: string;
 }
 
 export interface AccountMutationRecord {
@@ -170,6 +174,8 @@ export interface VarianceHistoryEntry {
   note: string | null;
 }
 
+export type VariancePhase = 'OPENING' | 'CLOSING';
+
 export interface OwnerActionItem {
   id: string;
   type: OwnerActionType;
@@ -192,6 +198,8 @@ export interface OwnerActionItem {
   closeType?: 'MANUAL' | 'AUTO';
   /** Hanya untuk cash_variance: shift yang ditinjau, rincian selisih per rekening, penjelasan kasir, catatan tinjauan, dan riwayatnya. */
   shiftId?: string;
+  /** Selisih ditemukan saat buka shift (OPENING) atau saat tutup shift (CLOSING). */
+  phase?: VariancePhase;
   varianceDetail?: string;
   cashierNote?: string;
   reviewNote?: string;

@@ -683,7 +683,7 @@ const ActionDetailContent: React.FC<ActionDetailContentProps> = ({
           <div className="space-y-3">
             <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-200">
               <div className="text-xs font-bold text-rose-900 mb-2">
-                Perbandingan Rekonsiliasi Tutup Shift: {item.shiftName}
+                Hitungan saat {item.phase === 'OPENING' ? 'buka' : 'tutup'} shift: {item.shiftName}
               </div>
 
               <div className="grid grid-cols-3 gap-2.5 text-center">

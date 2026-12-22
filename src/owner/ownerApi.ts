@@ -52,8 +52,8 @@ export const ownerApi = {
   mutations: (p: RangeParams) => apiJson<AccountMutationRecord[]>(`/owner/mutations?${qs(p)}`),
   cashflow: (p: RangeParams) => apiJson<Cashflow>(`/owner/cashflow?${qs(p)}`),
   attention: (p: RangeParams) => apiJson<Attention>(`/owner/attention?${qs(p)}`),
-  reviewShift: (shiftId: string, d: ReviewDecision) =>
-    apiJson<{ id: string; ownerReviewStatus: string; outcome: string | null }>(`/owner/shifts/${shiftId}/review`, {
+  reviewShift: (shiftId: string, d: ReviewDecision, phase: 'OPENING' | 'CLOSING' = 'CLOSING') =>
+    apiJson<{ id: string; ownerReviewStatus: string; outcome: string | null }>(`/owner/shifts/${shiftId}/${phase === 'OPENING' ? 'opening-review' : 'review'}`, {
       method: 'PATCH',
       body: { status: d.status, ...(d.outcome ? { outcome: d.outcome } : {}), ...(d.note ? { note: d.note } : {}) },
     }),

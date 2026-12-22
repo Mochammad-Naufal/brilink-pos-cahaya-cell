@@ -61,6 +61,13 @@ export class OwnerController {
   attention(@Query() query: Record<string, unknown>, @Req() req: Request) {
     return this.owner.attention(actorOf(req), parseRange(query).outletId ?? null);
   }
+  /** Tinjauan selisih yang ditemukan saat buka shift. */
+  @Patch('shifts/:id/opening-review')
+  @HttpCode(200)
+  reviewOpening(@Param('id') id: string, @Body({ schema: reviewShiftSchema }) body: ReviewShiftDto, @Req() req: Request) {
+    return this.owner.reviewShift(actorOf(req), id, body, 'OPENING');
+  }
+
   @Patch('shifts/:id/review')
   @HttpCode(200)
   review(@Param('id') id: string, @Body({ schema: reviewShiftSchema }) body: ReviewShiftDto, @Req() req: Request) {

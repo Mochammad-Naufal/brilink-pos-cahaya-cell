@@ -8,6 +8,8 @@ export interface VarianceEventInput {
   outletId: string;
   /** Satu dari dua: kejadian milik shift atau milik pencocokan saldo. */
   shiftId?: string;
+  /** Untuk kejadian milik shift: selisih saat buka atau saat tutup (bawaan CLOSING). */
+  phase?: 'OPENING' | 'CLOSING';
   reconciliationId?: string;
   eventType: ShiftVarianceEvent | ReconVarianceEvent;
   cashierUserId?: string | null;
@@ -26,7 +28,7 @@ export interface VarianceEventInput {
  * (tutup shift, tinjauan Owner, setuju/abaikan pencocokan) supaya tidak ada kejadian tanpa riwayat. Tabelnya append-only.
  */
 export async function recordVarianceEvent(db: Queryable, e: VarianceEventInput): Promise<void> {
-  const source = e.shiftId ? 'SHIFT' : 'RECONCILIATION';
+  const source = !e.shiftId ? 'RECONCILIATION' : e.phase === 'OPENING' ? 'SHIFT_OPENING' : 'SHIFT';
   await db.query(
     `INSERT INTO variance_events
        (business_id, outlet_id, source, shift_id, reconciliation_id, event_type, cashier_user_id, actor_user_id, amount, detail, note, journal_id, occurred_at)

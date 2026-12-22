@@ -8,7 +8,7 @@ import { DatabaseService, type Queryable } from '../database/database.service.js
 import { AUTO_CLOSE_AFTER_HOURS } from '../schedule/schedule.constants.js';
 import { ScheduleService } from '../schedule/schedule.service.js';
 import type { Actor } from '../settings/services.service.js';
-import type { CloseShiftDto } from './operations.schemas.js';
+import type { CloseShiftDto, OpenShiftDto } from './operations.schemas.js';
 
 interface ShiftRow {
   id: string;
@@ -58,10 +58,10 @@ export class ShiftsService {
     return rows[0] ?? null;
   }
 
-  private async drawerOf(db: Queryable, userId: string, forUpdate = false) {
+  private async drawerOf(db: Queryable, userId: string) {
     const { rows } = await db.query<{ id: string; name: string; current_balance: string }>(
       `SELECT id, name, current_balance FROM operational_accounts
-        WHERE cashier_user_id = $1 AND category = 'CASH_DRAWER' AND is_active ${forUpdate ? 'FOR UPDATE' : ''}`,
+        WHERE cashier_user_id = $1 AND category = 'CASH_DRAWER' AND is_active`,
       [userId],
     );
     if (!rows[0]) throw appError(409, 'NO_DRAWER', 'Laci kas untuk akun ini belum disiapkan. Hubungi Owner.');
@@ -83,7 +83,7 @@ export class ShiftsService {
               COALESCE(sum(l.amount) FILTER (WHERE l.side = 'CREDIT'), 0) AS outflow
          FROM operational_accounts a
          LEFT JOIN ledger_entries l ON l.operational_account_id = a.id AND l.occurred_at >= $2::timestamptz
-              AND EXISTS (SELECT 1 FROM journal_entries j WHERE j.id = l.journal_entry_id AND j.kind <> 'REVERSAL'
+              AND EXISTS (SELECT 1 FROM journal_entries j WHERE j.id = l.journal_entry_id AND j.kind <> 'REVERSAL' AND j.source_type::text <> 'SHIFT_OPENING_VARIANCE'
                             AND NOT EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.reverses_journal_id = j.id))
         WHERE a.business_id = $1 AND a.is_active AND a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')
         GROUP BY a.id ORDER BY a.name`,
@@ -139,40 +139,138 @@ export class ShiftsService {
   }
 
   /**
-   * Absen + buka shift (satu aksi). Hanya bila ada jadwal aktif yang belum dipakai: dari 30 menit sebelum jam mulai sampai jam selesai.
-   * Kas awal = saldo laci sekarang (hasil hitung aktual shift sebelumnya, OD-SHIFT-02). Keterlambatan dicatat, tidak memblokir.
+   * Yang wajib dihitung kasir saat buka shift: laci sendiri, dan semua rekening bank/digital aktif bila TIDAK ada kasir lain
+   * yang shiftnya berjalan (saldo rekening bersama terus bergerak selama kasir lain bertransaksi, sehingga hitungannya bisa keliru).
    */
-  async open(actor: Actor & { outletId: string | null }) {
-    await sweepOverdueShifts(this.db, actor.userId);
+  private async openingAccounts(db: Queryable, actor: Actor, lock: boolean): Promise<{ othersActive: boolean; accounts: ClosingLine[] }> {
+    const drawer = await this.drawerOf(db, actor.userId);
+    const others = await db.query(`SELECT 1 FROM shifts WHERE business_id = $1 AND status = 'OPEN' AND cashier_user_id <> $2 LIMIT 1`, [actor.businessId, actor.userId]);
+    const othersActive = others.rows.length > 0;
+    // Dikunci urut id, sama seperti postJournal, agar tidak saling mengunci; diurutkan untuk tampilan sesudahnya.
+    const { rows } = await db.query<{ id: string; name: string; category: string; current_balance: string }>(
+      `SELECT id, name, category, current_balance FROM operational_accounts
+        WHERE business_id = $1 AND (id = $2 OR ($3 AND is_active AND category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')))
+        ORDER BY id ${lock ? 'FOR UPDATE' : ''}`,
+      [actor.businessId, drawer.id, !othersActive],
+    );
+    const accounts = rows
+      .map((r) => ({ accountId: r.id, name: r.name, category: r.category, expectedBalance: Number(r.current_balance) }))
+      .sort((a, b) => Number(b.accountId === drawer.id) - Number(a.accountId === drawer.id) || a.name.localeCompare(b.name));
+    return { othersActive, accounts };
+  }
+
+  /** Daftar yang harus dihitung kasir sebelum buka shift, beserta saldo menurut sistem. */
+  async openingPreview(actor: Actor) {
+    await sweepOverdueShifts(this.db);
+    if (await this.openShiftOf(this.db, actor.userId)) throw appError(409, 'SHIFT_ALREADY_OPEN', 'Anda sudah memiliki shift yang terbuka.');
+    return this.openingAccounts(this.db, actor, false);
+  }
+
+  /** Membukukan selisih hitungan kasir ke akun 5101 sehingga saldo buku = hitungan. Mengembalikan id jurnal, atau null bila semua cocok. */
+  private async bookVariance(
+    tx: Queryable,
+    actor: Actor,
+    o: { shiftId: string; outletId: string; phase: 'OPENING' | 'CLOSING'; lines: Array<{ accountId: string; name: string; variance: number }> },
+  ): Promise<string | null> {
+    if (o.lines.length === 0) return null;
+    const opening = o.phase === 'OPENING';
+    const varianceCoa = await systemCoaId(tx, actor.businessId, 'VARIANCE');
+    const coaOf = new Map(
+      (await tx.query<{ id: string; coa_account_id: string }>(`SELECT id, coa_account_id FROM operational_accounts WHERE id = ANY($1::uuid[])`, [o.lines.map((r) => r.accountId)]))
+        .rows.map((r) => [r.id, r.coa_account_id]),
+    );
+    // Selisih buka shift terjadi sebelum shift berjalan, jadi baris bukunya tidak dihitung sebagai kas masuk/keluar shift.
+    const shiftId = opening ? null : o.shiftId;
+    const lines: JournalLine[] = o.lines.flatMap((r): JournalLine[] => {
+      const amount = Math.abs(r.variance);
+      const desc = `Selisih ${opening ? 'pembukaan' : 'penutupan'} shift: ${r.name}`;
+      // Kurang (aktual < buku): beban selisih bertambah, saldo rekening turun. Lebih: sebaliknya.
+      return r.variance < 0
+        ? [{ coaId: varianceCoa, side: 'DEBIT', amount, description: desc }, { coaId: coaOf.get(r.accountId)!, accountId: r.accountId, shiftId, side: 'CREDIT', amount, description: desc }]
+        : [{ coaId: coaOf.get(r.accountId)!, accountId: r.accountId, shiftId, side: 'DEBIT', amount, description: desc }, { coaId: varianceCoa, side: 'CREDIT', amount, description: desc }];
+    });
+    return (await postJournal(tx, {
+      businessId: actor.businessId, outletId: o.outletId, kind: 'ADJUSTMENT', source: opening ? 'SHIFT_OPENING_VARIANCE' : 'SHIFT_VARIANCE',
+      sourceId: o.shiftId, description: `Penyesuaian selisih ${opening ? 'pembukaan' : 'penutupan'} shift`, actorUserId: actor.userId, lines,
+    })).journalId;
+  }
+
+  /**
+   * Absen + buka shift (satu aksi). Hanya bila ada jadwal aktif yang belum dipakai: dari 30 menit sebelum jam mulai sampai jam selesai.
+   * Kasir menghitung sendiri laci (dan rekening bila tidak ada kasir lain yang aktif). Kas awal = hitungan kasir; selisih dari saldo
+   * sistem dibukukan saat itu juga dan dicatat sebagai "ditemukan saat buka shift" untuk ditinjau Owner. Keterlambatan dicatat, tidak memblokir.
+   */
+  async open(actor: Actor & { outletId: string | null }, dto: OpenShiftDto) {
+    await sweepOverdueShifts(this.db);
     await this.db.transaction(async (tx) => {
-      // Satu pembukaan shift per kasir pada satu waktu: permintaan ganda (dua perangkat/klik dua kali) menunggu, lalu melihat hasilnya.
-      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`shift-open:${actor.userId}`]);
+      // Satu pembukaan shift pada satu waktu per bisnis: klik ganda melihat hasil yang pertama, dan dua kasir yang membuka
+      // bersamaan tidak sama-sama merasa "tidak ada kasir lain yang aktif".
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`shift-open:${actor.businessId}`]);
       if (await this.openShiftOf(tx, actor.userId, 'UPDATE')) throw appError(409, 'SHIFT_ALREADY_OPEN', 'Anda sudah memiliki shift yang terbuka.');
       const window = await this.schedule.resolveWindow(tx, actor.userId, true);
       if (!window.allowed) throw appError(409, window.code, window.message, { next: window.next });
-      const drawer = await this.drawerOf(tx, actor.userId, true);
-      const opening = Number(drawer.current_balance);
-      if (opening < 0) throw appError(409, 'DRAWER_NEGATIVE', 'Saldo laci tercatat negatif. Hubungi Owner sebelum membuka shift.');
+
+      const { accounts: required } = await this.openingAccounts(tx, actor, true);
+      const given = new Map(dto.counts.map((c) => [c.accountId, c]));
+      if (given.size !== dto.counts.length) throw appError(400, 'DUPLICATE_ACCOUNT', 'Satu rekening diisi lebih dari sekali.');
+      if (given.size !== required.length || required.some((r) => !given.has(r.accountId))) {
+        throw appError(409, 'OPENING_ACCOUNTS_CHANGED', 'Daftar yang harus dihitung berubah, misalnya karena kasir lain baru membuka atau menutup shift. Periksa lagi isian Anda, lalu buka shift.');
+      }
+      const results = required.map((r) => {
+        const c = given.get(r.accountId)!;
+        return { ...r, actual: c.actualBalance, variance: c.actualBalance - r.expectedBalance, note: c.note?.trim() || null };
+      });
+      const withVariance = results.filter((r) => r.variance !== 0);
+      const needNote = withVariance.filter((r) => !r.note);
+      if (needNote.length > 0) {
+        throw appError(400, 'VARIANCE_NOTE_REQUIRED', `Ada selisih pada ${needNote.map((r) => r.name).join(', ')}. Hitung ulang dulu; bila tetap beda, isi catatan.`, {
+          accounts: needNote.map((r) => ({ accountId: r.accountId, name: r.name, variance: r.variance })),
+        });
+      }
+
+      const drawer = results[0]; // laci selalu di urutan pertama
       const { rows: outletRows } = await tx.query<{ outlet_id: string }>(`SELECT outlet_id FROM users WHERE id = $1`, [actor.userId]);
+      const outletId = outletRows[0].outlet_id;
+      let shiftId: string;
       try {
         const { rows } = await tx.query<{ id: string }>(
-          `INSERT INTO shifts (business_id, outlet_id, cashier_user_id, cash_drawer_account_id, opening_cash, assignment_id, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, now()) RETURNING id`,
-          [actor.businessId, outletRows[0].outlet_id, actor.userId, drawer.id, opening, window.assignment.id],
+          `INSERT INTO shifts (business_id, outlet_id, cashier_user_id, cash_drawer_account_id, opening_cash, assignment_id, has_opening_variance, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, now()) RETURNING id`,
+          [actor.businessId, outletId, actor.userId, drawer.accountId, drawer.actual, window.assignment.id, withVariance.length > 0],
         );
+        shiftId = rows[0].id;
         await tx.query(
           `INSERT INTO attendances (business_id, outlet_id, cashier_user_id, assignment_id, shift_id, checked_in_at, late_minutes)
            VALUES ($1, $2, $3, $4, $5, now(), $6)`,
-          [actor.businessId, outletRows[0].outlet_id, actor.userId, window.assignment.id, rows[0].id, window.assignment.lateMinutes],
+          [actor.businessId, outletId, actor.userId, window.assignment.id, shiftId, window.assignment.lateMinutes],
         );
-        await writeAudit(tx, {
-          ...actor, actorUserId: actor.userId, action: 'shift.open', entityType: 'shift', entityId: rows[0].id,
-          newValues: { openingCash: opening, assignmentId: window.assignment.id, lateMinutes: window.assignment.lateMinutes },
-        });
       } catch (e) {
         if (isUniqueViolation(e)) throw appError(409, 'SHIFT_ALREADY_OPEN', 'Anda sudah memiliki shift yang terbuka.');
         throw e;
       }
+
+      const journalId = await this.bookVariance(tx, actor, { shiftId, outletId, phase: 'OPENING', lines: withVariance });
+      for (const r of results) {
+        await tx.query(
+          `INSERT INTO shift_account_openings (shift_id, operational_account_id, expected_balance, actual_balance, variance, note, adjustment_journal_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [shiftId, r.accountId, r.expectedBalance, r.actual, r.variance, r.variance !== 0 ? r.note : null, r.variance !== 0 ? journalId : null],
+        );
+      }
+      if (withVariance.length > 0) {
+        await recordVarianceEvent(tx, {
+          businessId: actor.businessId, outletId, shiftId, phase: 'OPENING', eventType: 'DETECTED',
+          cashierUserId: actor.userId, actorUserId: actor.userId, amount: withVariance.reduce((a, r) => a + r.variance, 0),
+          detail: describeVariance(withVariance), note: withVariance.map((r) => `${r.name}: ${r.note}`).join('; '), journalId,
+        });
+      }
+      await writeAudit(tx, {
+        ...actor, actorUserId: actor.userId, action: 'shift.open', entityType: 'shift', entityId: shiftId,
+        newValues: {
+          openingCash: drawer.actual, assignmentId: window.assignment.id, lateMinutes: window.assignment.lateMinutes, hasOpeningVariance: withVariance.length > 0,
+          accounts: results.map((r) => ({ name: r.name, expected: r.expectedBalance, actual: r.actual, variance: r.variance })),
+        },
+      });
     });
     return this.current(actor.userId); // dibaca setelah commit
   }
@@ -229,26 +327,7 @@ export class ShiftsService {
       }
 
       const withVariance = results.filter((r) => r.variance !== 0);
-      let journalId: string | null = null;
-      if (withVariance.length > 0) {
-        const varianceCoa = await systemCoaId(tx, actor.businessId, 'VARIANCE');
-        const coaOf = new Map(
-          (await tx.query<{ id: string; coa_account_id: string }>(`SELECT id, coa_account_id FROM operational_accounts WHERE id = ANY($1::uuid[])`, [withVariance.map((r) => r.accountId)]))
-            .rows.map((r) => [r.id, r.coa_account_id]),
-        );
-        const lines: JournalLine[] = withVariance.flatMap((r): JournalLine[] => {
-          const amount = Math.abs(r.variance);
-          const desc = `Selisih penutupan shift: ${r.name}`;
-          // Kurang (aktual < buku): beban selisih bertambah, saldo rekening turun. Lebih: sebaliknya.
-          return r.variance < 0
-            ? [{ coaId: varianceCoa, side: 'DEBIT', amount, description: desc }, { coaId: coaOf.get(r.accountId)!, accountId: r.accountId, shiftId: shift.id, side: 'CREDIT', amount, description: desc }]
-            : [{ coaId: coaOf.get(r.accountId)!, accountId: r.accountId, shiftId: shift.id, side: 'DEBIT', amount, description: desc }, { coaId: varianceCoa, side: 'CREDIT', amount, description: desc }];
-        });
-        journalId = (await postJournal(tx, {
-          businessId: actor.businessId, outletId: shift.outlet_id, kind: 'ADJUSTMENT', source: 'SHIFT_VARIANCE',
-          sourceId: shift.id, description: 'Penyesuaian selisih penutupan shift', actorUserId: actor.userId, lines,
-        })).journalId;
-      }
+      const journalId = await this.bookVariance(tx, actor, { shiftId: shift.id, outletId: shift.outlet_id, phase: 'CLOSING', lines: withVariance });
 
       for (const r of results) {
         await tx.query(
