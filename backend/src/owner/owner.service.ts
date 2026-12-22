@@ -163,6 +163,64 @@ export class OwnerService {
     };
   }
 
+  /**
+   * Pergerakan uang yang benar-benar terjadi per hari, dibagi dua kantong: kas tunai (laci, Kas Induk, Brankas) dan
+   * rekening bank/digital. Yang tidak dihitung: saldo awal, pemindahan antar rekening sendiri, selisih kas/pencocokan,
+   * penyesuaian manual, serta jurnal yang dibatalkan beserta pembaliknya. Yang dihitung: transaksi kasir, komisi yang cair,
+   * dan pemasukan/pengeluaran lain di Keuangan.
+   */
+  private async flowByDay(businessId: string, r: DateRange, outletId: string | null) {
+    const { rows } = await this.db.query<{ day: string; cash_in: string; cash_out: string; acc_in: string; acc_out: string }>(
+      `SELECT to_char((l.occurred_at AT TIME ZONE '${OUTLET_TIME_ZONE}')::date, 'YYYY-MM-DD') AS day,
+              COALESCE(sum(l.amount) FILTER (WHERE a.category IN ('CASH_DRAWER', 'MAIN_CASH', 'SAFE') AND l.side = 'DEBIT'), 0) cash_in,
+              COALESCE(sum(l.amount) FILTER (WHERE a.category IN ('CASH_DRAWER', 'MAIN_CASH', 'SAFE') AND l.side = 'CREDIT'), 0) cash_out,
+              COALESCE(sum(l.amount) FILTER (WHERE a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT') AND l.side = 'DEBIT'), 0) acc_in,
+              COALESCE(sum(l.amount) FILTER (WHERE a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT') AND l.side = 'CREDIT'), 0) acc_out
+         FROM ledger_entries l
+         JOIN operational_accounts a ON a.id = l.operational_account_id
+         JOIN journal_entries j ON j.id = l.journal_entry_id
+        WHERE l.business_id = $1 AND ${inRangeSql('l.occurred_at', 2, 3)} AND ($4::uuid IS NULL OR a.outlet_id = $4)
+          AND j.kind <> 'REVERSAL'
+          AND j.source_type::text NOT IN ('OPENING_BALANCE', 'ACCOUNT_TRANSFER', 'ACCOUNT_TRANSFER_REVERSAL', 'SHIFT_VARIANCE', 'CASH_RECONCILIATION', 'MANUAL_ADJUSTMENT')
+          AND NOT EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.reverses_journal_id = j.id)
+        GROUP BY 1`,
+      [businessId, r.from, r.to, outletId],
+    );
+    return new Map(rows.map((x) => [x.day, { cashIn: n(x.cash_in), cashOut: n(x.cash_out), accIn: n(x.acc_in), accOut: n(x.acc_out) }]));
+  }
+
+  /** Ringkasan arus kas untuk kartu Dashboard: dua kantong, perbandingan dengan periode sebelumnya, dan grafik harian. */
+  async cashflow(actor: Actor, q: RangeQuery) {
+    const r = resolveRange(q);
+    const outletId = q.outletId ?? null;
+    const sum = (m: Map<string, { cashIn: number; cashOut: number; accIn: number; accOut: number }>) => {
+      let t = { cashIn: 0, cashOut: 0, accIn: 0, accOut: 0 };
+      for (const v of m.values()) t = { cashIn: t.cashIn + v.cashIn, cashOut: t.cashOut + v.cashOut, accIn: t.accIn + v.accIn, accOut: t.accOut + v.accOut };
+      return t;
+    };
+    const cur = await this.flowByDay(actor.businessId, r, outletId);
+    const prev = sum(await this.flowByDay(actor.businessId, previousRange(r), outletId));
+    const t = sum(cur);
+    const net = t.cashIn - t.cashOut + (t.accIn - t.accOut);
+    const prevNet = prev.cashIn - prev.cashOut + (prev.accIn - prev.accOut);
+
+    const daily: Array<{ date: string; dayLabel: string; net: number }> = [];
+    for (let d = r.from; d <= r.to; d = addDays(d, 1)) {
+      const v = cur.get(d);
+      daily.push({ date: shortDay(d), dayLabel: dayName(d), net: v ? v.cashIn - v.cashOut + (v.accIn - v.accOut) : 0 });
+    }
+    return {
+      range: r,
+      cash: { in: t.cashIn, out: t.cashOut, net: t.cashIn - t.cashOut },
+      accounts: { in: t.accIn, out: t.accOut, net: t.accIn - t.accOut },
+      net,
+      previousNet: prevNet,
+      // null bila periode sebelumnya nol: tidak ada pembanding yang bermakna.
+      growthPercent: prevNet === 0 ? null : Math.round(((net - prevNet) / Math.abs(prevNet)) * 1000) / 10,
+      daily,
+    };
+  }
+
   /** Daftar transaksi pada rentang terpilih (terbaru dulu), bentuk sesuai tampilan Owner. */
   async transactions(actor: Actor, q: RangeQuery) {
     const r = resolveRange(q);

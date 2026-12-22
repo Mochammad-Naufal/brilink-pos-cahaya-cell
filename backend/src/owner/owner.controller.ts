@@ -41,6 +41,10 @@ export class OwnerController {
   overview(@Query() query: Record<string, unknown>, @Req() req: Request) {
     return this.owner.overview(actorOf(req), parseRange(query));
   }
+  @Get('cashflow')
+  cashflow(@Query() query: Record<string, unknown>, @Req() req: Request) {
+    return this.owner.cashflow(actorOf(req), parseRange(query));
+  }
   @Get('transactions')
   transactions(@Query() query: Record<string, unknown>, @Req() req: Request) {
     return this.owner.transactions(actorOf(req), parseRange(query));

@@ -112,9 +112,14 @@ describe.skipIf(!url)('Brankas dan pencocokan saldo global (e2e)', () => {
 
     it('pindah dana Kas Induk ke Brankas: saldo bergerak, kunci ulang tidak menggandakan, saldo kurang dan kas lain ditolak', async () => {
       const main0 = await bal(mainCashId);
+      const flow0 = (await get('/owner/cashflow?period=today').expect(200)).body;
       const key = randomUUID();
       const body = { idempotencyKey: key, fromAccountId: mainCashId, toAccountId: safeId, amount: 500_000, notes: 'Setoran ke brankas' };
       const first = await post('/cash/transfers', body).expect(201);
+      // pindah dana antar kas sendiri bukan uang masuk/keluar bisnis: arus kas tidak berubah
+      const flow1 = (await get('/owner/cashflow?period=today').expect(200)).body;
+      expect(flow1.cash).toEqual(flow0.cash);
+      expect(flow1.net).toBe(flow0.net);
       expect(first.body).toMatchObject({ fromName: 'Kas Induk', toName: 'Brankas', amount: 500_000 });
       const again = await post('/cash/transfers', body).expect(201);
       expect(again.body.id).toBe(first.body.id);

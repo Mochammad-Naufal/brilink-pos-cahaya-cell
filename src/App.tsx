@@ -588,6 +588,7 @@ export default function App() {
                   <div className="lg:col-span-4 flex flex-col">
                     <AasthaOperationalWidgets
                       accounts={accounts}
+                      outletId={selectedOutletId}
                     />
                   </div>
                 </div>

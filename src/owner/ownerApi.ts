@@ -33,11 +33,24 @@ export interface ReviewDecision {
   note?: string;
 }
 
+/** Arus kas dua kantong (kas tunai dan rekening) pada satu periode, dibanding periode sebelumnya. */
+export interface Cashflow {
+  range: { from: string; to: string };
+  cash: { in: number; out: number; net: number };
+  accounts: { in: number; out: number; net: number };
+  net: number;
+  previousNet: number;
+  /** Null bila periode sebelumnya nol (tidak ada pembanding). */
+  growthPercent: number | null;
+  daily: Array<{ date: string; dayLabel: string; net: number }>;
+}
+
 export const ownerApi = {
   overview: (p: RangeParams) => apiJson<Overview>(`/owner/overview?${qs(p)}`),
   transactions: (p: RangeParams) => apiJson<Transaction[]>(`/owner/transactions?${qs(p)}`),
   shifts: (p: RangeParams) => apiJson<ShiftAuditRecord[]>(`/owner/shifts?${qs(p)}`),
   mutations: (p: RangeParams) => apiJson<AccountMutationRecord[]>(`/owner/mutations?${qs(p)}`),
+  cashflow: (p: RangeParams) => apiJson<Cashflow>(`/owner/cashflow?${qs(p)}`),
   attention: (p: RangeParams) => apiJson<Attention>(`/owner/attention?${qs(p)}`),
   reviewShift: (shiftId: string, d: ReviewDecision) =>
     apiJson<{ id: string; ownerReviewStatus: string; outcome: string | null }>(`/owner/shifts/${shiftId}/review`, {
