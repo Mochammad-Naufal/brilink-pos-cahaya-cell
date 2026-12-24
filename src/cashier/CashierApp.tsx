@@ -14,6 +14,7 @@ import { ReconcileCard } from './ReconcileCard.tsx';
 import { RecountCard } from './RecountCard.tsx';
 import { ServicePicker } from './ServicePicker.tsx';
 import { DebtNotice, MyVariances } from './MyVariances.tsx';
+import { SalaryNotice, SalarySheet } from './SalarySheet.tsx';
 import { OpenShift } from './OpenShift.tsx';
 import { SummaryCards } from './SummaryCards.tsx';
 import { useMedia } from './useMedia.ts';
@@ -35,6 +36,8 @@ export function CashierApp() {
   }, []);
   const [picked, setPicked] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
+  const [salary, setSalary] = useState(false);
+  const [salarySeen, setSalarySeen] = useState(0);
   const [saved, setSaved] = useState<{ tx: TransactionView; warnings: string[] } | null>(null);
   const wide = useMedia('(min-width: 1024px)');
   const s = state.data;
@@ -44,6 +47,7 @@ export function CashierApp() {
 
   const refresh = () => { setStamp((n) => n + 1); void state.reload(); };
   const closeSheet = useCallback(() => setSheet(false), []);
+  const closeSalary = useCallback(() => setSalary(false), []);
   useEffect(() => {
     if (!saved) return;
     const t = setTimeout(() => setSaved(null), 8000);
@@ -62,7 +66,7 @@ export function CashierApp() {
             <BrandMark size={36} />
             <div className="min-w-0"><p className="truncate text-sm font-extrabold text-[#001E36]">Cahaya Cell</p><p className="text-xs text-slate-500">Kasir</p></div>
           </div>
-          <ProfileMenu photo={s?.photo ?? null} />
+          <ProfileMenu photo={s?.photo ?? null} onSalary={() => setSalary(true)} />
         </div>
       </header>
 
@@ -74,6 +78,7 @@ export function CashierApp() {
           <>
             <RecountCard refreshKey={stamp} onSent={refresh} onFound={() => { if (s.drawer.balance !== null) refresh(); }} />
             <DebtNotice refreshKey={stamp} onOpen={() => setTab('riwayat')} />
+            <SalaryNotice refreshKey={stamp * 1000 + salarySeen} onOpen={() => setSalary(true)} />
             <ReconcileCard refreshKey={stamp} />
             <div className="mx-auto max-w-3xl lg:max-w-none"><SummaryCards state={s} accounts={s.shift ? flow.data?.accounts ?? null : null} accountId={flowPick} onPickAccount={pickFlowAccount} /></div>
             {saved && (
@@ -131,6 +136,7 @@ export function CashierApp() {
         </div>
       )}
       {sheet && !wide && service && <BottomSheet title={`Catat ${service.name}`} onClose={closeSheet}>{form}</BottomSheet>}
+      {salary && <SalarySheet onClose={closeSalary} onSeen={() => setSalarySeen((n) => n + 1)} />}
 
       <CashierNav tab={tab} onChange={setTab} />
     </div>

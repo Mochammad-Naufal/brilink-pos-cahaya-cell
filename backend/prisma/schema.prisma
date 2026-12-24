@@ -116,6 +116,7 @@ enum JournalSource {
   CASHIER_DEBT
   CASHIER_DEBT_SETTLEMENT
   SALARY_PAYMENT
+  SALARY_CORRECTION
   MANUAL_ADJUSTMENT
   COMMISSION_SETTLEMENT
   FINANCE_ENTRY
@@ -278,6 +279,7 @@ model User {
   salaryPayments SalaryPayment[] @relation("SalaryCashier")
   salaryPaymentsCreated SalaryPayment[] @relation("SalaryCreator")
   salaryPaymentsReversed SalaryPayment[] @relation("SalaryReverser")
+  salaryCorrections SalaryCorrection[]
 }
 
 model UserSession {
@@ -366,6 +368,7 @@ model OperationalAccount {
   financeEntries FinanceEntry[]
   cashReconciliationLines CashReconciliationLine[]
   drawerRecounts DrawerRecount[]
+  salaryCorrections SalaryCorrection[]
   salaryPayments SalaryPayment[]
   debtSettlements CashierDebtSettlement[]
 }
@@ -416,6 +419,7 @@ model JournalEntry {
   debtSettlementReversals CashierDebtSettlement[] @relation("SettlementReversalJournal")
   salaryPayments SalaryPayment[] @relation("SalaryJournal")
   salaryReversals SalaryPayment[] @relation("SalaryReversalJournal")
+  salaryCorrections SalaryCorrection[]
 }
 
 /// Buku besar: hanya boleh ditambah (append-only), dijaga trigger di SQL migrasi.
@@ -1191,6 +1195,7 @@ model SalaryPayment {
   grossAmount       BigInt    @map("gross_amount")
   deductionAmount   BigInt    @map("deduction_amount")
   netAmount         BigInt    @map("net_amount")
+  overpayDeduction  BigInt    @default(0) @map("overpay_deduction")
   accountId         String    @map("account_id") @db.Uuid
   categoryId        String    @map("category_id") @db.Uuid
   note              String?
@@ -1201,6 +1206,8 @@ model SalaryPayment {
   reversedByUserId  String?   @map("reversed_by_user_id") @db.Uuid
   reversalReason    String?   @map("reversal_reason")
   reversalJournalId String?   @map("reversal_journal_id") @db.Uuid
+  /// Kapan kasir melihat pembatalan ini.
+  reversalSeenAt    DateTime? @map("reversal_seen_at") @db.Timestamptz(6)
 
   business        Business           @relation(fields: [businessId], references: [id])
   outlet          Outlet             @relation(fields: [outletId], references: [id])
@@ -1212,7 +1219,40 @@ model SalaryPayment {
   createdBy       User               @relation("SalaryCreator", fields: [createdByUserId], references: [id])
   reversedBy      User?              @relation("SalaryReverser", fields: [reversedByUserId], references: [id])
   settlements     CashierDebtSettlement[]
+  corrections     SalaryCorrection[]
 
   @@index([cashierUserId, period])
   @@map("salary_payments")
+}
+
+/// Koreksi atas pembayaran gaji yang kasnya sudah dihitung. Tidak diubah atau dihapus; koreksi berikutnya berupa baris baru.
+model SalaryCorrection {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paymentId       String    @map("payment_id") @db.Uuid
+  seq             Int
+  idempotencyKey  String    @unique(map: "salary_corrections_key_uq") @map("idempotency_key") @db.Uuid
+  grossBefore     BigInt    @map("gross_before")
+  deductionBefore BigInt    @map("deduction_before")
+  handedBefore    BigInt    @map("handed_before")
+  grossAfter      BigInt    @map("gross_after")
+  deductionAfter  BigInt    @map("deduction_after")
+  handedActual    BigInt    @map("handed_actual")
+  handedAfter     BigInt    @map("handed_after")
+  settlement      String
+  cashAmount      BigInt    @default(0) @map("cash_amount")
+  accountId       String?   @map("account_id") @db.Uuid
+  overpayDelta    BigInt    @default(0) @map("overpay_delta")
+  reason          String
+  journalId       String    @map("journal_id") @db.Uuid
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  seenAt          DateTime? @map("seen_at") @db.Timestamptz(6)
+
+  payment   SalaryPayment       @relation(fields: [paymentId], references: [id])
+  account   OperationalAccount? @relation(fields: [accountId], references: [id])
+  journal   JournalEntry        @relation(fields: [journalId], references: [id])
+  createdBy User                @relation(fields: [createdByUserId], references: [id])
+
+  @@unique([paymentId, seq], map: "salary_corrections_seq_uq")
+  @@map("salary_corrections")
 }

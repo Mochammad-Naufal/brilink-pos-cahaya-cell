@@ -116,13 +116,19 @@ describe.skipIf(!url)('Gaji kasir (e2e)', () => {
     expect((await call('get', '/cashier/salary', (await newCashier()).token).expect(200)).body.slips).toEqual([]);
 
     const pid = paid.payments[0].id;
-    await call('post', `/owner/salary-payments/${pid}/reverse`, owner, { reason: '' }).expect(400);
-    const two = await Promise.all([1, 2].map(() => call('post', `/owner/salary-payments/${pid}/reverse`, owner, { reason: 'Salah kas' })));
+    await call('post', `/owner/salary-payments/${pid}/reverse`, owner, { reason: 'salah' }).expect(400); // alasan harus jelas
+    const two = await Promise.all([1, 2].map(() => call('post', `/owner/salary-payments/${pid}/reverse`, owner, { reason: 'Salah pilih kas' })));
     expect(two.map((x) => x.status).sort()).toEqual([200, 409]);
     expect(await bal(main)).toBe(b0);
     expect(await wage()).toBe(w0);
     expect((await debts(c)).debts[0]).toMatchObject({ remaining: 50_000, salaryPlan: 50_000 });
-    expect((await call('get', '/cashier/salary', c.token)).body.slips).toEqual([]);
+    const gone = (await call('get', '/cashier/salary', c.token)).body.slips; // slip yang batal tidak hilang dari layar kasir
+    expect(gone).toMatchObject([{ id: pid, reversalReason: 'Salah pilih kas', reversalSeenAt: null }]);
+    expect((await call('get', '/cashier/salary/changes', c.token)).body.changes).toEqual([{ id: pid, kind: 'CANCELLED', period: m }]);
+    const history = (await salary(c)).payments[0];
+    expect(history).toMatchObject({ paidBy: 'Owner Uji', reversedBy: 'Owner Uji', number: expect.any(String), reversalNumber: expect.any(String) });
+    expect((await call('post', '/cashier/salary/seen', c.token, { ids: [pid] }).expect(200)).body.changes).toEqual([]);
+    expect((await salary(c)).payments[0].reversalSeenAt).not.toBeNull();
     await pay(c, { period: m, grossAmount: 1_500_000, deduction: 50_000, accountId: main }).expect(201); // boleh dibayar lagi setelah dibatalkan
     expect((await events((await pool.query(`SELECT shift_id FROM cashier_debts WHERE id = $1`, [id])).rows[0].shift_id)).map((e) => e.event_type))
       .toEqual(['DETECTED', 'CONFIRMED_CASHIER', 'SALARY_PLANNED', 'SETTLED_SALARY', 'SETTLEMENT_REVERSED', 'SETTLED_SALARY']);
@@ -185,6 +191,113 @@ describe.skipIf(!url)('Gaji kasir (e2e)', () => {
     await setRate(c, 100_000, m).expect(201);
     const pid = (await pay(c, { period: m, grossAmount: 100_000, accountId: bank }).expect(201)).body.payments[0].id;
     await openWith(c, 0); // tidak ada kasir lain aktif, jadi semua rekening ikut dihitung
-    expect((await call('post', `/owner/salary-payments/${pid}/reverse`, owner, { reason: 'Coba' }).expect(409)).body.code).toBe('COUNT_STALE');
+    expect((await call('post', `/owner/salary-payments/${pid}/reverse`, owner, { reason: 'Salah pilih rekening' }).expect(409)).body.code).toBe('COUNT_STALE');
+  });
+
+  const correct = (id: string, body: object) => call('post', `/owner/salary-payments/${id}/corrections`, owner, { idempotencyKey: randomUUID(), expectedCorrections: 0, reason: 'Salah mengetik nominal', ...body });
+  /** Gaji dibayar dari rekening baru, lalu rekening dihitung lewat buka shift (selisih `diff` dari catatan) sehingga pembayarannya terkunci. */
+  async function paidAndLocked(c: C, body: { grossAmount: number; deduction?: number }, diff = 0) {
+    const acc = (await call('post', '/settings/accounts', owner, { category: 'BANK_ACCOUNT', name: `Rek ${rand()}`, openingBalance: 5_000_000 }).expect(201)).body.id as string;
+    const m = await month();
+    await setRate(c, body.grossAmount, m).expect(201);
+    const id = (await pay(c, { period: m, accountId: acc, ...body }).expect(201)).body.payments[0].id as string;
+    await pool.query(`UPDATE shifts SET status = 'CLOSED', closed_at = now(), updated_at = now() WHERE status = 'OPEN'`);
+    const x = await newCashier();
+    await x.open(await x.counts(diff ? { [acc]: { actualBalance: (await bal(acc)) + diff, note: 'Beda' } } : {})).expect(201);
+    return { id, acc, m };
+  }
+  const coa = async (code: string) => Number((await pool.query(`SELECT COALESCE(sum(CASE l.side WHEN 'DEBIT' THEN l.amount ELSE -l.amount END), 0) v FROM ledger_entries l JOIN chart_of_accounts c ON c.id = l.coa_account_id WHERE c.code = $1`, [code])).rows[0].v);
+  const one = async (c: C, id: string) => (await salary(c)).payments.find((p: { id: string }) => p.id === id);
+
+  it('koreksi: kelebihan dipotong dari gaji berikutnya, dikoreksi balik, dan semuanya tetap tercatat', async () => {
+    const c = await newCashier();
+    const open = await month(); await setRate(c, 1_500_000, await month(-1)).expect(201);
+    const fresh = (await pay(c, { period: await month(-1), grossAmount: 1_500_000, accountId: await mainCash() }).expect(201)).body.payments[0].id;
+    expect((await correct(fresh, { grossAmount: 1, deduction: 0, handedAmount: 1 }).expect(409)).body.code).toBe('USE_CANCEL'); // belum terkunci: batalkan saja
+    const { id, acc, m } = await paidAndLocked(c, { grossAmount: 1_600_000 }); expect(m).toBe(open);
+    expect(await one(c, id)).toMatchObject({ locked: true, corrections: [] });
+    const [w0, b0, v0] = [await wage(), await bal(acc), await coa('5101')];
+    await correct(id, { grossAmount: 1_400_000, deduction: 0, handedAmount: 1_600_000, reason: 'salah' }).expect(400);
+    expect((await correct(id, { grossAmount: 1_400_000, deduction: 0, handedAmount: 1_600_000 }).expect(400)).body.code).toBe('CHOOSE_OVERPAID');
+    expect((await correct(id, { grossAmount: 1_600_000, deduction: 0, handedAmount: 1_600_000 }).expect(409)).body.code).toBe('NO_CHANGE');
+    expect((await correct(id, { grossAmount: 1_600_000, deduction: 1, handedAmount: 1_600_000 }).expect(409)).body.code).toBe('EXCEEDS_REMAINING');
+    const key = randomUUID(); const body = { idempotencyKey: key, grossAmount: 1_400_000, deduction: 0, handedAmount: 1_600_000, overpaid: 'NEXT_SALARY' };
+    await correct(id, body).expect(201); await correct(id, body).expect(201); // tombol tertekan dua kali
+    expect([(await wage()) - w0, (await bal(acc)) - b0, (await coa('5101')) - v0]).toEqual([-200_000, 0, 0]);
+    expect(await salary(c)).toMatchObject({ overpaid: 200_000, debtRemaining: 0 });
+    expect((await report()).receivables.find((r: { cashierId: string }) => r.cashierId === c.id)).toMatchObject({ remaining: 0, overpaid: 200_000 });
+    expect(await one(c, id)).toMatchObject({ grossAmount: 1_400_000, netAmount: 1_400_000, original: { grossAmount: 1_600_000 }, corrections: [{ seq: 1, grossBefore: 1_600_000, grossAfter: 1_400_000, settlement: 'NEXT_SALARY', by: 'Owner Uji', seenAt: null }] });
+
+    // gaji berikutnya memotong sebagian; batas setengah gaji berlaku untuk semua potongan
+    const main = await mainCash(); const p2 = await month(-2); await setRate(c, 300_000, p2).expect(201);
+    expect((await pay(c, { period: p2, grossAmount: 300_000, overpayDeduction: 150_001, accountId: main }).expect(409)).body.code).toBe('DEDUCTION_TOO_BIG');
+    const mb = await bal(main);
+    const later = (await pay(c, { period: p2, grossAmount: 300_000, overpayDeduction: 50_000, accountId: main }).expect(201)).body.payments.find((p: { period: string }) => p.period === p2);
+    expect(later).toMatchObject({ netAmount: 250_000, overpayDeduction: 50_000 }); expect(await bal(main)).toBe(mb - 250_000);
+    expect((await salary(c)).overpaid).toBe(150_000);
+
+    // ternyata angka pertama benar: sisa kelebihan dihapus, yang terlanjur dipotong dibayarkan
+    expect((await correct(id, { grossAmount: 1_600_000, deduction: 0, handedAmount: 1_600_000, accountId: acc }).expect(409)).body.code).toBe('STALE');
+    const last = (await correct(id, { expectedCorrections: 1, grossAmount: 1_600_000, deduction: 0, handedAmount: 1_600_000, accountId: acc, reason: 'Angka awal ternyata benar' }).expect(201)).body;
+    expect(last.overpaid).toBe(0);
+    expect(await bal(acc)).toBe(b0 - 50_000);
+    expect(await one(c, id)).toMatchObject({ grossAmount: 1_600_000, handed: 1_650_000, corrections: [{ seq: 1 }, { seq: 2, settlement: 'PAID_NOW', cashAmount: 50_000, overpayDelta: -150_000 }] });
+    expect(await coa('1302-K')).toBe((await report()).receivables.reduce((a: number, r: { overpaid: number }) => a + r.overpaid, 0));
+
+    // kasir melihat semuanya, tanpa nama akun atau pelaku; tanda "sudah dilihat" hanya miliknya
+    const mine = (await call('get', '/cashier/salary', c.token).expect(200)).body.slips.find((x: { id: string }) => x.id === id);
+    expect(mine.corrections).toHaveLength(2); expect(JSON.stringify(mine)).not.toMatch(/accountName|Owner Uji/);
+    const ch = (await call('get', '/cashier/salary/changes', c.token).expect(200)).body.changes; expect(ch).toHaveLength(2); expect(JSON.stringify(ch)).not.toContain('000');
+    const ids = ch.map((x: { id: string }) => x.id);
+    await call('post', '/cashier/salary/seen', (await newCashier()).token, { ids }).expect(200);
+    expect((await call('get', '/cashier/salary/changes', c.token)).body.changes).toHaveLength(2);
+    expect((await call('post', '/cashier/salary/seen', c.token, { ids }).expect(200)).body.changes).toEqual([]);
+    await call('post', `/owner/salary-payments/${id}/corrections`, c.token, {}).expect(403);
+    await expect(pool.query(`UPDATE salary_corrections SET reason = 'diubah diam-diam' WHERE payment_id = $1`, [id])).rejects.toThrow();
+    await expect(pool.query(`UPDATE salary_corrections SET seen_at = now() WHERE payment_id = $1`, [id])).rejects.toThrow();
+    await expect(pool.query(`DELETE FROM salary_corrections WHERE payment_id = $1`, [id])).rejects.toThrow();
+    expect((await pool.query(`SELECT 1 FROM audit_logs WHERE entity_id = $1 AND action = 'salary.correct'`, [id])).rowCount).toBe(2);
+    expect(await checkIntegrity(pool)).toEqual([]);
+  });
+
+  it('koreksi salah ketik: kas tidak bergerak dan selisih yang muncul saat dihitung tertutup; dikembalikan dan dibayar menggerakkan kas', async () => {
+    const c = await newCashier(); const r0 = await report(); const v0 = await coa('5101');
+    // tercatat 1.500.000, yang diserahkan 1.400.000, jadi rekening lebih 100.000 saat dihitung
+    const { id, acc } = await paidAndLocked(c, { grossAmount: 1_500_000 }, 100_000);
+    expect((await coa('5101')) - v0).toBe(-100_000);
+    const b = await bal(acc);
+    await correct(id, { grossAmount: 1_400_000, deduction: 0, handedAmount: 1_400_000 }).expect(201);
+    expect([await bal(acc), (await coa('5101')) - v0]).toEqual([b, 0]);
+    const r1 = await report(); expect(r1.net - r0.net).toBe(-1_400_000);
+    expect(r1.variance.short - r1.variance.over - r1.variance.claimed + r1.variance.waived + r1.variance.salaryFix).toBe(r1.expense.find((x: { code: string }) => x.code === '5101').amount);
+
+    const d = await newCashier(); const over = await paidAndLocked(d, { grossAmount: 1_000_000 });
+    await correct(over.id, { grossAmount: 900_000, deduction: 0, handedAmount: 1_000_000, overpaid: 'RETURNED_NOW' }).expect(400); // kas belum dipilih
+    const b1 = await bal(over.acc);
+    await correct(over.id, { grossAmount: 900_000, deduction: 0, handedAmount: 1_000_000, overpaid: 'RETURNED_NOW', accountId: over.acc }).expect(201);
+    expect(await bal(over.acc)).toBe(b1 + 100_000);
+    expect((await correct(over.id, { expectedCorrections: 1, grossAmount: 900_000, deduction: 0, handedAmount: 950_000, overpaid: 'NEXT_SALARY' }).expect(409)).body.code).toBe('COUNT_FIRST');
+    await correct(over.id, { expectedCorrections: 1, grossAmount: 1_100_000, deduction: 0, handedAmount: 900_000, accountId: over.acc }).expect(201); // kurang 200.000, dibayar
+    expect(await bal(over.acc)).toBe(b1 - 100_000);
+    expect(await checkIntegrity(pool)).toEqual([]);
+  });
+
+  it('koreksi potongan membuka atau menutup tanggungan kasir', async () => {
+    const c = await newCashier();
+    const debt = await debtOf(c, -50_000); await plan(debt, 50_000).expect(200);
+    const { id, acc } = await paidAndLocked(c, { grossAmount: 1_000_000, deduction: 50_000 });
+    const b = await bal(acc); const w = await wage();
+    await correct(id, { grossAmount: 1_000_000, deduction: 30_000, handedAmount: 950_000, accountId: acc }).expect(201);
+    expect([await bal(acc), await wage()]).toEqual([b - 20_000, w]);
+    const d = (await debts(c)).debts[0];
+    expect(d.remaining).toBe(20_000);
+    expect(d.settlements.map((s: { amount: number; reversedAt: string | null }) => [s.amount, !!s.reversedAt]).sort()).toEqual([[30_000, false], [50_000, true]]);
+    expect((await one(c, id)).cuts).toMatchObject([{ amount: 30_000 }]);
+    await correct(id, { expectedCorrections: 1, grossAmount: 1_000_000, deduction: 50_000, handedAmount: 970_000, overpaid: 'NEXT_SALARY' }).expect(201);
+    expect((await debts(c)).debts[0].remaining).toBe(0);
+    expect((await salary(c)).overpaid).toBe(20_000);
+    expect((await correct(id, { expectedCorrections: 2, grossAmount: 90_000, deduction: 50_000, handedAmount: 970_000, overpaid: 'NEXT_SALARY' }).expect(409)).body.code).toBe('DEDUCTION_TOO_BIG');
+    const led = await coa('1301-K'); expect(led).toBe((await report()).receivables.reduce((a: number, r: { remaining: number }) => a + r.remaining, 0));
+    expect(await checkIntegrity(pool)).toEqual([]);
   });
 });

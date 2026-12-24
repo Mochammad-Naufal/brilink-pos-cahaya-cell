@@ -11,10 +11,10 @@ export interface FinanceReport {
   from: string; to: string; revenue: ReportLine[]; expense: ReportLine[]; totalRevenue: number; totalExpense: number; net: number;
   /** Fee luar + komisi BRI - fee dalam. */
   grossProfit: number;
-  /** Rincian baris selisih: short - over - claimed + waived = yang ditanggung toko. Null bila tidak ada selisih di periode ini. */
-  variance: { short: number; over: number; claimed: number; waived: number } | null;
+  /** Rincian baris selisih: short - over - claimed + waived + salaryFix = yang ditanggung toko. Null bila tidak ada selisih di periode ini. */
+  variance: { short: number; over: number; claimed: number; waived: number; /** Pembetulan dari koreksi gaji yang salah ketik. */ salaryFix: number } | null;
   /** Sisa tanggungan kasir saat ini (bukan per periode). */
-  receivables: { cashierId: string; name: string; remaining: number }[];
+  receivables: { cashierId: string; name: string; remaining: number; /** Kelebihan gaji yang belum dipotong. */ overpaid: number }[];
 }
 
 export const financeApi = {

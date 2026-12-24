@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../auth/api.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { Field, btnPrimary, inputCls } from '../settings/ui.tsx';
 import { BottomSheet } from './BottomSheet.tsx';
-import { SalarySheet } from './SalarySheet.tsx';
 
 function ChangePasswordSheet({ onClose }: { onClose: () => void }) {
   const { changePassword } = useAuth();
@@ -49,12 +48,10 @@ function ChangePasswordSheet({ onClose }: { onClose: () => void }) {
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
 
 /** Foto kasir di pojok kanan atas; membuka menu Gaji saya, Ganti password, dan Keluar. */
-export function ProfileMenu({ photo }: { photo: string | null }) {
+export function ProfileMenu({ photo, onSalary }: { photo: string | null; onSalary: () => void }) {
   const { user, signOut } = useAuth();
   const [open, setOpen] = useState(false);
   const [pw, setPw] = useState(false);
-  const [salary, setSalary] = useState(false);
-  const closeSalary = useCallback(() => setSalary(false), []);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -78,12 +75,11 @@ export function ProfileMenu({ photo }: { photo: string | null }) {
             <p className="truncate text-sm font-extrabold text-[#001E36]">{user?.fullName}</p>
             <p className="truncate text-xs text-slate-500">@{user?.username}</p>
           </div>
-          <button role="menuitem" className={item} onClick={() => { setOpen(false); setSalary(true); }}>Gaji saya</button>
+          <button role="menuitem" className={item} onClick={() => { setOpen(false); onSalary(); }}>Gaji saya</button>
           <button role="menuitem" className={item} onClick={() => { setOpen(false); setPw(true); }}>Ganti password</button>
           <button role="menuitem" className={`${item} !text-red-600`} onClick={() => void signOut()}>Keluar</button>
         </div>
       )}
-      {salary && <SalarySheet onClose={closeSalary} />}
       {pw && <ChangePasswordSheet onClose={() => setPw(false)} />}
     </div>
   );

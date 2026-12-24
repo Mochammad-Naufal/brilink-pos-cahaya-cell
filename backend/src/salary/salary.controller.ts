@@ -3,7 +3,7 @@ import type { Request } from 'express';
 import { Roles } from '../auth/auth.decorators.js';
 import type { AuthedRequest } from '../auth/auth.guard.js';
 import type { Actor } from '../settings/services.service.js';
-import { type PaySalaryDto, paySalarySchema, type ReverseSalaryDto, reverseSalarySchema, type SetRateDto, setRateSchema } from './salary.schemas.js';
+import { type CorrectSalaryDto, correctSalarySchema, type PaySalaryDto, paySalarySchema, type ReverseSalaryDto, reverseSalarySchema, type SeenSalaryDto, seenSalarySchema, type SetRateDto, setRateSchema } from './salary.schemas.js';
 import { SalaryService } from './salary.service.js';
 
 const actorOf = (req: Request): Actor => {
@@ -35,6 +35,11 @@ export class OwnerSalaryController {
   reverse(@Param('id') id: string, @Body({ schema: reverseSalarySchema }) body: ReverseSalaryDto, @Req() req: Request) {
     return this.salary.reverse(actorOf(req), id, body);
   }
+  @Post('salary-payments/:id/corrections')
+  @HttpCode(201)
+  correct(@Param('id') id: string, @Body({ schema: correctSalarySchema }) body: CorrectSalaryDto, @Req() req: Request) {
+    return this.salary.correct(actorOf(req), id, body);
+  }
 }
 
 @Roles('CASHIER')
@@ -45,5 +50,14 @@ export class CashierSalaryController {
   @Get()
   mine(@Req() req: Request) {
     return this.salary.mine(actorOf(req));
+  }
+  @Get('changes')
+  changes(@Req() req: Request) {
+    return this.salary.changes(actorOf(req));
+  }
+  @Post('seen')
+  @HttpCode(200)
+  seen(@Body({ schema: seenSalarySchema }) body: SeenSalaryDto, @Req() req: Request) {
+    return this.salary.markSeen(actorOf(req), body.ids);
   }
 }

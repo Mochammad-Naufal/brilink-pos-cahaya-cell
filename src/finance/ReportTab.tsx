@@ -15,6 +15,7 @@ const varianceLines = (r: FinanceReport) => (!r.variance ? [] : [
   { label: 'Uang lebih', amount: -r.variance.over },
   { label: 'Menjadi tanggungan kasir', amount: -r.variance.claimed },
   { label: 'Tanggungan yang dibebaskan', amount: r.variance.waived },
+  { label: 'Pembetulan salah catat gaji', amount: r.variance.salaryFix },
 ].filter((x) => x.amount !== 0));
 
 function printHtml(r: FinanceReport) {
@@ -32,7 +33,7 @@ function printHtml(r: FinanceReport) {
 <h2>Biaya</h2><table>${rows(r.expense)}<tr class="t"><td>Total biaya</td><td class="n">${esc(rupiah(r.totalExpense))}</td></tr></table>
 <table><tr class="net"><td>Laba bersih</td><td class="n">${esc(money(r.net))}</td></tr></table>
 <p class="s">Laba kotor dari transaksi: ${esc(money(r.grossProfit))} (fee luar + komisi BRI − fee dalam).</p>
-${r.receivables.length ? `<h2>Piutang kasir saat ini</h2><table>${r.receivables.map((x) => `<tr><td>${esc(x.name)}</td><td class="n">${esc(rupiah(x.remaining))}</td></tr>`).join('')}</table>` : ''}
+${r.receivables.length ? `<h2>Piutang kasir saat ini</h2><table>${r.receivables.map((x) => `<tr><td>${esc(x.name)}</td><td class="n">${esc(rupiah(x.remaining + x.overpaid))}</td></tr>`).join('')}</table>` : ''}
 <p class="s" style="margin-top:28px;font-size:11px">Dibuat dari buku besar aplikasi BRILink POS. Biaya admin BRI (fee dalam) dan komisi BRI sudah dihitung.</p>
 <script>window.onload=function(){setTimeout(function(){window.print()},150)}</script>
 </body></html>`;
@@ -111,7 +112,7 @@ export function ReportTab() {
                 <p className="mt-0.5 text-xs text-slate-500">Uang toko yang masih harus dikembalikan kasir. Bukan bagian dari laba rugi periode ini.</p>
               </div>
               <ul className="divide-y divide-slate-100">
-                {data.receivables.map((x) => <li key={x.cashierId} className="flex justify-between gap-3 px-4 py-2.5 text-sm"><span className="min-w-0 truncate text-slate-700">{x.name}</span><span className="shrink-0 font-semibold tabular-nums text-slate-800">{rupiah(x.remaining)}</span></li>)}
+                {data.receivables.map((x) => <li key={x.cashierId} className="flex justify-between gap-3 px-4 py-2.5 text-sm"><span className="min-w-0 text-slate-700"><span className="block truncate">{x.name}</span>{x.overpaid > 0 && <span className="block text-xs text-slate-500">{x.remaining > 0 ? `Selisih ${rupiah(x.remaining)}, kelebihan gaji ${rupiah(x.overpaid)}` : 'Kelebihan gaji'}</span>}</span><span className="shrink-0 font-semibold tabular-nums text-slate-800">{rupiah(x.remaining + x.overpaid)}</span></li>)}
               </ul>
             </Card>
           )}

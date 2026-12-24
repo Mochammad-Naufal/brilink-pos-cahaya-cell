@@ -165,7 +165,7 @@ export function CashierDetail({ c, today, onBack, onChanged }: { c: CashierOverv
 
       <PendingVariances cashierId={c.id} today={today} refreshKey={key} onChanged={changed} />
       <DebtSection cashierId={c.id} refreshKey={key} onChanged={changed} />
-      <SalarySection cashierId={c.id} refreshKey={key} onChanged={changed} />
+      <SalarySection cashierId={c.id} cashierName={c.fullName} refreshKey={key} onChanged={changed} />
 
       {/* HP/tablet: satu kolom berurutan (profil, ringkasan, performa, jadwal, riwayat, kelola akun). ≥1024: dua kolom bebas tinggi. */}
       <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start">

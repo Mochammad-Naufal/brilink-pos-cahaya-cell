@@ -29,3 +29,8 @@ export async function openCashierDebt(
     [id, actor.businessId, o.outletId, o.cashierUserId, o.shiftId, o.phase, amount, journalId, actor.userId],
   );
 }
+
+/** Kelebihan gaji yang masih harus dipotong dari gaji berikutnya: dari koreksi gaji, dikurangi yang sudah dipotong. */
+export const salaryOverpaidSql = (cashier: string) =>
+  `(COALESCE((SELECT sum(sc.overpay_delta) FROM salary_corrections sc JOIN salary_payments sp ON sp.id = sc.payment_id WHERE sp.cashier_user_id = ${cashier}), 0)
+    - COALESCE((SELECT sum(sp.overpay_deduction) FROM salary_payments sp WHERE sp.cashier_user_id = ${cashier} AND sp.reversed_at IS NULL), 0))`;
