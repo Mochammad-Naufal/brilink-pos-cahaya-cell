@@ -1,6 +1,8 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { configureApp } from './app.setup.js';
+import { configureHosting } from './web-app.js';
 
 // Membaca file .env bila ada. Tanpa .env, nilai bawaan dipakai.
 try {
@@ -10,7 +12,8 @@ try {
 }
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  if (process.env.NODE_ENV === 'production') configureHosting(app);
   configureApp(app);
   const port = Number(process.env.PORT ?? 3001);
   await app.listen(port);

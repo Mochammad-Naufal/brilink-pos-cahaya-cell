@@ -19,6 +19,8 @@ export class DatabaseService implements Queryable, OnModuleDestroy {
       connectionString: config.DATABASE_URL,
       max: config.DB_POOL_MAX,
     });
+    // Neon memutus koneksi menganggur saat tertidur. Tanpa penangan ini, server ikut berhenti; pool membuat koneksi baru sendiri.
+    this.pool.on('error', (e) => console.error(`Koneksi database terputus: ${e.message}`));
   }
 
   query<R extends pg.QueryResultRow = pg.QueryResultRow>(sql: string, params: unknown[] = []) {
