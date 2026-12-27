@@ -17,9 +17,9 @@ Sistem hanya **mencatat** transaksi yang sudah dilakukan. Sistem tidak mengeksek
 
 Tahap 0 (persiapan). Frontend saat ini masih prototipe **Owner Portal** dengan data contoh (`src/data/mockData.ts`). Backend baru berupa kerangka dengan endpoint pengecekan. Belum ada login maupun database.
 
-## Online untuk pengujian (Render)
+## Online untuk pengujian (Railway)
 
-`render.yaml` memasang tampilan dan API sebagai satu layanan dari branch `siap-online`. Setiap push ke branch itu memasang ulang otomatis dan menjalankan migrasi. `DATABASE_URL` dan `DIRECT_URL` diisi langsung di Render, `JWT_ACCESS_SECRET` dibuat oleh Render. Pakai database uji coba, bukan data toko.
+`Dockerfile` menyatukan tampilan dan API dalam satu layanan. Railway memasang branch `siap-online`; migrasi dijalankan setiap kali server menyala. `DATABASE_URL`, `DIRECT_URL`, dan `JWT_ACCESS_SECRET` diisi langsung di Railway. Pakai database uji coba, bukan data toko.
 
 ## Menjalankan di komputer sendiri
 

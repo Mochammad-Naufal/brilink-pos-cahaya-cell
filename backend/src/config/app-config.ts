@@ -16,6 +16,8 @@ const configSchema = z.object({
   SESSION_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(30 * 24 * 3600),
   /** Sesi mati bila tidak ada aktivitas selama ini (spesifikasi: 8 jam). */
   SESSION_INACTIVITY_SECONDS: z.coerce.number().int().positive().default(8 * 3600),
+  /** Jeda penutupan otomatis shift terlewat (menit). 0 = hanya saat halaman dibuka, supaya database gratis bisa tertidur. */
+  SHIFT_SWEEP_MINUTES: z.coerce.number().int().min(0).default(5),
   /** Gagal login berturut-turut sebelum akun dikunci sementara. */
   LOGIN_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
   LOGIN_LOCK_SECONDS: z.coerce.number().int().positive().default(15 * 60),
