@@ -60,7 +60,7 @@ export function CashierSummary({ list, error, onOpenTab }: { list: CashierOvervi
         <Tile label="Kasir aktif" value={v(s?.active)} hint={s ? `dari ${s.total} akun` : 'memuat…'} tone="emerald" icon={ICON.users} onClick={() => onOpenTab('cashiers')} />
         <Tile label="Hadir hari ini" value={v(s?.present)} hint={s ? `dari ${s.scheduledToday} dijadwalkan` : 'memuat…'} tone="blue" icon={ICON.check} onClick={() => onOpenTab('schedule')} />
         <Tile label="Telat / absen" value={v(s ? s.late + s.absent : undefined)} hint={s ? (s.waiting > 0 ? `${s.waiting} menunggu absen` : s.late + s.absent === 0 ? 'semua aman' : `${s.late} telat, ${s.absent} absen`) : 'memuat…'} tone="amber" icon={ICON.clock} onClick={() => onOpenTab('schedule')} />
-        <Tile label="Selisih belum ditinjau" value={v(s?.pendingReview)} hint={s ? (s.pendingReview > 0 ? 'tinjau di Pusat Perhatian' : 'tidak ada') : 'memuat…'} tone="rose" icon={ICON.alert} />
+        <Tile label="Selisih belum ditinjau" value={v(s?.pendingReview)} hint={s ? (s.pendingReview > 0 ? 'tinjau lewat lonceng' : 'tidak ada') : 'memuat…'} tone="rose" icon={ICON.alert} />
       </div>
       {error && <p role="alert" className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</p>}
     </div>

@@ -737,3 +737,12 @@ label.cursor-pointer:has(input[type="file"]):active,
   .sheet-up, .pill-in { animation: none; }
   .nav-dot { transition: none !important; }
 }
+
+/* Struk "Perlu keputusan Anda": turun sebentar seperti struk keluar dari printer, tepi bawahnya bergerigi */
+@keyframes slip-in { from { transform: translateY(-20px); opacity: 0; } to { transform: none; opacity: 1; } }
+.slip-in { animation: slip-in 0.26s ease-out both; }
+.slip-edge {
+  height: 10px;
+  background: conic-gradient(from -42deg at 50% 100%, #fff 0 84deg, transparent 0) 0 0 / 18px 10px round no-repeat;
+}
+@media (prefers-reduced-motion: reduce) { .slip-in { animation: none; } }

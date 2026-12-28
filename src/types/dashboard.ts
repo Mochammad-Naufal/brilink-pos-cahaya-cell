@@ -42,6 +42,9 @@ export interface AttentionItem {
   description: string;
   /** Untuk permintaan reset password dan keberatan selisih: kasir yang bersangkutan. */
   cashierId?: string;
+  cashierName?: string;
+  /** Waktu kejadian (ISO), untuk mengurutkan dari yang terlama. */
+  occurredAt: string;
   outletId: string;
   outletName: string;
   amount?: number;

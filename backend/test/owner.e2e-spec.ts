@@ -195,7 +195,9 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
     const att = (await get('attention').expect(200)).body;
     const act = att.actionItems.find((a: { id: string }) => a.id === `var-${shift.id}`);
     expect(act).toMatchObject({ type: 'cash_variance', status: 'pending', variance: -20_000, systemCash: 1_105_000, actualCash: 1_085_000, cashierName: expect.stringContaining(c.username) });
-    expect(att.attentionItems.some((a: { id: string }) => a.id === `att-var-${shift.id}`)).toBe(true);
+    expect(att.attentionItems.find((a: { id: string }) => a.id === `att-var-${shift.id}`)).toMatchObject({
+      type: 'reconciliation', amount: -20_000, cashierName: expect.stringContaining(c.username), occurredAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+    });
     expect(act).toMatchObject({ shiftId: shift.id, varianceDetail: expect.stringContaining('kurang 20000'), cashierNote: expect.stringContaining('uang kembalian belum ketemu') });
     expect(act.history).toEqual([{ eventType: 'DETECTED', occurredAt: expect.any(String), actorName: expect.stringContaining(c.username), note: expect.stringContaining('uang kembalian belum ketemu'), amount: act.variance }]);
 

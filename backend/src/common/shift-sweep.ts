@@ -6,7 +6,7 @@ import { recordVarianceEvent } from './variance-events.js';
 /**
  * Menutup otomatis shift yang masih terbuka lebih dari AUTO_CLOSE_AFTER_HOURS jam setelah jam selesai jadwalnya.
  * Tidak ada hitung kas dan tidak ada jurnal selisih: saldo laci tetap menurut pembukuan, dan shift ditandai (close_type = AUTO)
- * agar muncul di "Perlu Tindakan" Owner. Waktu tutup dicatat sebagai batasnya (jam selesai + 8 jam), bukan waktu sapuan.
+ * agar muncul di lonceng dan pop-up Dashboard Owner. Waktu tutup dicatat sebagai batasnya (jam selesai + 8 jam), bukan waktu sapuan.
  *
  * Dipanggil secara malas (sebelum kasir membuka/menutup shift atau mencatat transaksi, dan saat Owner membuka pemantauan)
  * serta berkala oleh ShiftSweeper. Aman dipanggil berulang dan bersamaan.

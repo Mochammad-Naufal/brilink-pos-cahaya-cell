@@ -237,7 +237,7 @@ export function WeekPlanner() {
         </table>
       </Card>
       )}
-      <p className="text-[11px] text-slate-400">⚡ = izin dadakan. Hari libur memblokir jadwal shift biasa (izin dadakan tetap bisa). Kasir hanya bisa absen dan buka shift pada jadwalnya (mulai 30 menit sebelum jam mulai). Shift yang tidak ditutup lebih dari 8 jam setelah jam selesai ditutup otomatis dan muncul di Perlu Tindakan.</p>
+      <p className="text-[11px] text-slate-400">⚡ = izin dadakan. Hari libur memblokir jadwal shift biasa (izin dadakan tetap bisa). Kasir hanya bisa absen dan buka shift pada jadwalnya (mulai 30 menit sebelum jam mulai). Shift yang tidak ditutup lebih dari 8 jam setelah jam selesai ditutup otomatis dan muncul di lonceng Owner.</p>
     </div>
   );
 }

@@ -143,7 +143,7 @@ interface ModalProps {
   onChanged?: () => void;
 }
 
-/** Modal Tinjau selisih: data shift nyata dan keputusan Owner. Dibuka dari lonceng dan dari kartu Perlu Tindakan. */
+/** Modal Tinjau selisih: data shift nyata dan keputusan Owner. Dibuka dari struk Perlu keputusan (pop-up Dashboard dan lonceng). */
 export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onClose, onChanged }) => {
   const [busy, setBusy] = useState(false);
   const [recountActive, setRecountActive] = useState(false);

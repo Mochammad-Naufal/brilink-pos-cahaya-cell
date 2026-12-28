@@ -448,6 +448,7 @@ export class OwnerService {
         severity: auto ? ('high' as const) : Math.abs(diff) >= 100_000 ? ('high' as const) : Math.abs(diff) >= 20_000 ? ('medium' as const) : ('low' as const),
         status: v.review === 'NOT_REVIEWED' ? ('pending' as const) : ('investigated' as const),
         submittedAt: v.closed_at ? fmtDateTimeShort(v.closed_at) : '-',
+        occurredAt: (v.closed_at ?? v.opened_at).toISOString(),
         shiftName: `Shift ${shiftLabel(v.opened_at)}`,
         amount: diff, variance: diff, systemCash: sys, actualCash: act,
         reason: v.review_note ?? v.detail ?? (auto ? 'Shift ditutup otomatis oleh sistem' : undefined),
@@ -474,6 +475,7 @@ export class OwnerService {
         severity: Math.abs(diff) >= 100_000 ? ('high' as const) : Math.abs(diff) >= 20_000 ? ('medium' as const) : ('low' as const),
         status: v.review === 'NOT_REVIEWED' ? ('pending' as const) : ('investigated' as const),
         submittedAt: fmtDateTimeShort(v.opened_at),
+        occurredAt: v.opened_at.toISOString(),
         shiftName: `Shift ${shiftLabel(v.opened_at)}`,
         amount: diff, variance: diff, systemCash: n(v.expected), actualCash: n(v.actual),
         reason: v.review_note ?? v.detail,
@@ -535,23 +537,23 @@ export class OwnerService {
         id: `att-debt-${d.id}`, type: 'cashier_objection' as const, title: `${d.full_name} keberatan atas selisih`,
         description: `Alasan: ${d.note}. Sisa tanggungan ${rp(n(d.remaining))}. Buka data kasir untuk menindaklanjuti.`,
         outletId: d.outlet_id, outletName: d.outlet_name, severity: 'medium' as const, actionLabel: 'Buka data kasir',
-        resolved: false, timestamp: fmtDateTimeShort(d.responded_at), cashierId: d.cashier_user_id,
+        resolved: false, timestamp: fmtDateTimeShort(d.responded_at), occurredAt: d.responded_at.toISOString(), cashierId: d.cashier_user_id, cashierName: d.full_name,
       })),
       ...resets.rows.map((r) => ({
         id: `att-reset-${r.id}`, type: 'password_reset' as const, title: 'Permintaan reset password',
         description: `${r.full_name} (${r.username}) lupa password dan meminta reset sejak ${fmtDateTimeShort(r.requested_at)}.`,
         outletId: r.outlet_id ?? '', outletName: r.outlet_name ?? '', severity: 'medium' as const, actionLabel: 'Buka data kasir',
-        resolved: false, timestamp: fmtTime(r.requested_at), cashierId: r.user_id,
+        resolved: false, timestamp: fmtDateTimeShort(r.requested_at), occurredAt: r.requested_at.toISOString(), cashierId: r.user_id, cashierName: r.full_name,
       })),
       ...actionItems.filter((a) => a.status === 'pending').map((a) => ({
         id: `att-${a.id}`, type: 'reconciliation' as const, title: a.recountStatus === 'PENDING_REVIEW' ? `Hasil hitung ulang laci ${a.cashierName}` : a.closeType === 'AUTO' ? a.title : `Selisih ${a.phase === 'OPENING' ? 'buka shift' : 'tutup shift'} ${rp(a.variance)} (${a.variance < 0 ? 'kurang' : 'lebih'})`,
         description: a.description, outletId: a.outletId, outletName: a.outletName, amount: a.variance,
-        severity: a.severity, actionLabel: 'Tinjau selisih', resolved: false, timestamp: a.submittedAt,
+        severity: a.severity, actionLabel: 'Tinjau selisih', resolved: false, timestamp: a.submittedAt, occurredAt: a.occurredAt, cashierName: a.cashierName,
       })),
       ...open.rows.filter((s) => Date.now() - s.opened_at.getTime() > OVERDUE_HOURS * 3_600_000).map((s) => ({
         id: `att-open-${s.id}`, type: 'shift' as const, title: 'Shift belum ditutup',
         description: `Shift ${s.cashier_name} dibuka sejak ${fmtDateTimeShort(s.opened_at)} dan belum ditutup.`,
-        outletId: s.outlet_id, outletName: s.outlet_name, severity: 'high' as const, actionLabel: 'Lihat shift', resolved: false, timestamp: fmtTime(s.opened_at),
+        outletId: s.outlet_id, outletName: s.outlet_name, severity: 'high' as const, actionLabel: 'Lihat shift', resolved: false, timestamp: fmtDateTimeShort(s.opened_at), occurredAt: s.opened_at.toISOString(), cashierName: s.cashier_name,
       })),
     ];
 
