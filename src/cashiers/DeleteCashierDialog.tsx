@@ -1,3 +1,4 @@
+import { BackLayer } from '../nav/BackLayer.tsx';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { btnGhost, Spinner } from '../schedule/fx.tsx';
@@ -28,6 +29,7 @@ export function DeleteCashierDialog({ id, fullName, username, onClose, onDeleted
 
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+      <BackLayer onBack={() => { if (busy) return false; onClose(); }} />
       <div className="fx-backdrop absolute inset-0 bg-slate-900/50" onClick={() => !busy && onClose()} aria-hidden />
       <div role="alertdialog" aria-modal="true" aria-labelledby="del-title" className="fx-fade relative w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
         <div className="mb-3 flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-rose-600">

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import * as api from './api.ts';
 import type { AuthUser } from './api.ts';
+import { resetPath } from '../nav/history.ts';
 
 type Status = 'loading' | 'anonymous' | 'authenticated';
 
@@ -50,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       signOut: async () => {
         await api.logout().catch(() => undefined);
+        resetPath();
         clear();
       },
       changePassword: async (current, next) => {

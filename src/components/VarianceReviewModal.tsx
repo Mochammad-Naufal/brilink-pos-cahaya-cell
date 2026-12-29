@@ -1,3 +1,4 @@
+import { BackLayer } from '../nav/BackLayer';
 import React, { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Clock, ReceiptText, X } from 'lucide-react';
@@ -161,6 +162,7 @@ export const VarianceReviewModal: React.FC<ModalProps> = ({ item, onDecide, onCl
   // Dirender di <body> agar tidak terkurung lapisan induk yang sedang dianimasikan.
   return createPortal(
     <div className="fixed inset-0 z-[70] bg-[#001E36]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4" onClick={onClose}>
+      <BackLayer onBack={() => { if (busy) return false; onClose(); }} />
       <div
         role="dialog"
         aria-modal="true"

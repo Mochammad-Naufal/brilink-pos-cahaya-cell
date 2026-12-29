@@ -1,8 +1,17 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { BackNotices } from '../nav/BackLayer.tsx';
+import { startHistory } from '../nav/history.ts';
 import { useAuth } from './AuthContext.tsx';
 import { LoginPage } from './LoginPage.tsx';
 import { ChangePasswordPage } from './ChangePasswordPage.tsx';
 import { CashierApp } from '../cashier/CashierApp.tsx';
+
+/** Pencatat langkah browser menyala selama ada yang login, dan sudah siap sebelum halaman pertama digambar. */
+function SignedIn({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  useLayoutEffect(() => { const stop = startHistory(); setReady(true); return stop; }, []);
+  return ready ? <>{children}<BackNotices /></> : null;
+}
 
 /** Menentukan layar yang boleh dilihat: login -> ganti password -> layar sesuai peran. */
 export function AuthGate({ owner }: { owner: ReactNode }) {
@@ -14,5 +23,5 @@ export function AuthGate({ owner }: { owner: ReactNode }) {
   const scroll = (node: ReactNode) => <div className="h-full overflow-y-auto">{node}</div>;
   if (status === 'anonymous' || !user) return scroll(<LoginPage />);
   if (user.mustChangePassword) return scroll(<ChangePasswordPage />);
-  return user.role === 'OWNER' ? <>{owner}</> : scroll(<CashierApp />);
+  return <SignedIn key={user.id}>{user.role === 'OWNER' ? owner : scroll(<CashierApp />)}</SignedIn>;
 }

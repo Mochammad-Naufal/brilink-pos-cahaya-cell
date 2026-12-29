@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { addDays, greeting, longDate, rangeLabel, todayIso } from './utils/dates';
 import { ownerApi, type ReviewDecision } from './owner/ownerApi';
 import { useOwnerData } from './owner/useOwnerData';
+import { useRoute } from './nav/history';
 import { ActionSlip } from './owner/ActionSlip';
 import { buildSlip, markSlipSeen, shouldShowSlip } from './owner/slipData';
 
@@ -48,6 +49,12 @@ function SampleDataNotice() {
   );
 }
 
+/** Alamat tiap halaman Owner, supaya tombol kembali dan muat ulang tetap di halaman yang benar. */
+const PAGE_PATH: Record<string, string> = {
+  dashboard: '/', reports: '/laporan-kas', cashiers: '/kasir', analytics: '/performa-bisnis', finance: '/keuangan',
+  transactions: '/transaksi', activity: '/aktivitas', settings: '/pengaturan',
+};
+
 export default function App() {
   const { user, signOut } = useAuth();
   const displayName = user?.fullName ?? 'Owner';
@@ -56,7 +63,7 @@ export default function App() {
   const [settingsKey, setSettingsKey] = useState(0);
   const openProfile = () => { setActiveNav('settings'); setSettingsKey((k) => k + 1); };
   // Navigation & States
-  const [activeNav, setActiveNav] = useState<string>('dashboard');
+  const [activeNav, setActiveNav] = useRoute<string>(PAGE_PATH, 'dashboard');
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   // Filters (satu gerai: filter outlet tidak dipakai)
@@ -288,6 +295,7 @@ export default function App() {
           <AdaptiveNavigationRail
             activeNav={activeNav === 'transactions' ? 'finance' : activeNav}
             onNavChange={(id) => {
+              setNavigationContext(null);
               setActiveNav(id);
             }}
             isMobileOpen={isMobileNavOpen}

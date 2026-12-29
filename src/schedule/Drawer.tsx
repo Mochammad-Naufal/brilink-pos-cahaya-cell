@@ -1,3 +1,4 @@
+import { BackLayer } from '../nav/BackLayer';
 import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -11,6 +12,7 @@ export function Drawer({ title, onClose, children }: { title: string; onClose: (
   // Portal ke <body> supaya `fixed` selalu relatif ke layar, bukan ke wadah induk yang punya transform/overflow.
   return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end">
+      <BackLayer onBack={onClose} />
       <div className="fx-backdrop absolute inset-0 bg-slate-900/40" onClick={onClose} aria-hidden />
       <aside role="dialog" aria-modal="true" aria-label={title} className="fx-slide relative flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">

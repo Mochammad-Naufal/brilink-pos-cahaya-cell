@@ -18,14 +18,17 @@ import { SalaryNotice, SalarySheet } from './SalarySheet.tsx';
 import { OpenShift } from './OpenShift.tsx';
 import { SummaryCards } from './SummaryCards.tsx';
 import { useMedia } from './useMedia.ts';
+import { useRoute } from '../nav/history.ts';
 
 const WARNINGS: Record<string, string> = {
   CASH_BALANCE_NEGATIVE: 'Saldo kas yang dipakai menjadi minus. Transaksi tetap tercatat; periksa uang fisiknya.',
 };
 
+const TAB_PATH: Record<Tab, string> = { catat: '/', riwayat: '/riwayat', jadwal: '/jadwal', tutup: '/tutup-shift' };
+
 export function CashierApp() {
   const state = useLoad(() => cashierApi.shift());
-  const [tab, setTab] = useState<Tab>('catat');
+  const [tab, setTab] = useRoute<Tab>(TAB_PATH, 'catat');
   const [stamp, setStamp] = useState(0);
   const opts = useLoad(() => cashierApi.options(), stamp);
   const flow = useLoad(() => cashierApi.accountsFlow(), stamp * 2 + (state.data?.shift ? 1 : 0));

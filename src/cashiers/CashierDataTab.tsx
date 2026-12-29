@@ -1,3 +1,4 @@
+import { useBackLayer } from '../nav/history.ts';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Avatar } from './Avatar.tsx';
 import { PhotoCropper } from './PhotoCropper.tsx';
@@ -82,17 +83,10 @@ export function CashierDataTab({ onChanged, focusId }: { onChanged?: () => void;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusId, data]);
 
-  // Detail memakai riwayat browser supaya tombol Back (HP maupun browser) kembali ke daftar.
-  const open = (id: string) => { window.history.pushState({ kasirDetail: id }, ''); setSelectedId(id); };
-  const back = () => { if ((window.history.state as { kasirDetail?: string } | null)?.kasirDetail) window.history.back(); else setSelectedId(null); };
-  useEffect(() => {
-    const onPop = (e: PopStateEvent) => setSelectedId((e.state as { kasirDetail?: string } | null)?.kasirDetail ?? null);
-    window.addEventListener('popstate', onPop);
-    return () => {
-      window.removeEventListener('popstate', onPop);
-      if ((window.history.state as { kasirDetail?: string } | null)?.kasirDetail) window.history.replaceState(null, '');
-    };
-  }, []);
+  // Tombol kembali (HP maupun browser) menutup detail dan kembali ke daftar.
+  const open = (id: string) => setSelectedId(id);
+  const back = () => setSelectedId(null);
+  useBackLayer(selectedId !== null, back);
   const onKey = (id: string) => (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(id); } };
 
   return (

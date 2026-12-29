@@ -1,3 +1,4 @@
+import { BackLayer } from '../nav/BackLayer';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -13,6 +14,7 @@ export function BottomSheet({ title, onClose, children }: { title: string; onClo
   }, [onClose]);
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center">
+      <BackLayer onBack={onClose} />
       <div className="fx-backdrop absolute inset-0 bg-[#001E36]/50" onClick={onClose} aria-hidden="true" />
       <div
         ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}

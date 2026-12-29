@@ -1,3 +1,4 @@
+import { BackLayer } from '../nav/BackLayer';
 import React from 'react';
 import { 
   X, 
@@ -39,6 +40,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[70] bg-[#001E36]/60 backdrop-blur-xs flex items-center justify-center p-4">
+      <BackLayer onBack={onClose} form={false} />
       <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95">
         {/* Receipt Header */}
         <div className="bg-[#001E36] text-white p-5 flex items-center justify-between">

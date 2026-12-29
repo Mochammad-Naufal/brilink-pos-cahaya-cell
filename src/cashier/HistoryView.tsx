@@ -1,3 +1,4 @@
+import { useBackLayer } from '../nav/history.ts';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Badge, Card, ErrorNote, rupiah, useLoad } from '../settings/ui.tsx';
 import { addDays, longDate, todayIso } from '../utils/dates.ts';
@@ -97,17 +98,15 @@ export function HistoryView({ refreshKey }: { refreshKey: number }) {
   const scroller = () => top.current?.closest('.overflow-y-auto') as HTMLElement | null;
   const open = (id: string) => {
     scrollAt.current = scroller()?.scrollTop ?? 0;
-    window.history.pushState({ riwayat: id }, '');
     setOpenId(id);
     scroller()?.scrollTo({ top: 0 });
   };
-  const back = () => { if (window.history.state?.riwayat) window.history.back(); else setOpenId(null); };
+  const back = () => setOpenId(null);
+  useBackLayer(openId !== null, back);
   useEffect(() => {
-    const pop = () => setOpenId(null);
-    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') setOpenId((id) => { if (id && window.history.state?.riwayat) window.history.back(); return id; }); };
-    window.addEventListener('popstate', pop);
+    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') setOpenId(null); };
     window.addEventListener('keydown', esc);
-    return () => { window.removeEventListener('popstate', pop); window.removeEventListener('keydown', esc); };
+    return () => window.removeEventListener('keydown', esc);
   }, []);
   useEffect(() => { if (openId === null) requestAnimationFrame(() => scroller()?.scrollTo({ top: scrollAt.current })); }, [openId]);
 

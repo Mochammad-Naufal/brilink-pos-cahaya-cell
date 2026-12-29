@@ -1,3 +1,4 @@
+import { BackLayer } from '../nav/BackLayer';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Calendar as CalendarIcon, 
@@ -165,6 +166,7 @@ export const CustomDateRangeModal: React.FC<CustomDateRangeModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#001E36]/65 backdrop-blur-sm animate-in fade-in duration-200">
+      <BackLayer onBack={onClose} form={false} />
       <div 
         className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden flex flex-col animate-in zoom-in-95 duration-200"
         role="dialog"

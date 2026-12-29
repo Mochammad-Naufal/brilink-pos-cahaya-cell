@@ -1,3 +1,4 @@
+import { BackLayer } from '../../nav/BackLayer';
 import { CashierDataTab } from '../../cashiers/CashierDataTab';
 import { CashierSummary, summarize } from '../../cashiers/CashierSummary';
 import { scheduleApi } from '../../schedule/scheduleApi';
@@ -2713,6 +2714,7 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
       {/* MODAL: DETAIL PEMANTAUAN SHIFT KOMPREHENSIF */}
       {selectedShiftForDetail && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-[#001E36]/65 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-200">
+          <BackLayer onBack={() => setSelectedShiftForDetail(null)} />
           <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[88vh] my-auto animate-in zoom-in-95 duration-200">
             {/* Modal Header */}
             <div className="px-4 py-3.5 sm:px-6 sm:py-4.5 border-b border-slate-100 bg-slate-50/80 shrink-0">
@@ -3062,6 +3064,7 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
       {/* MODAL: TINDAK LANJUT REKONSILIASI & TUTUP ADMINISTRATIF */}
       {selectedAuditForAction && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-[#001E36]/65 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-200">
+          <BackLayer onBack={() => setSelectedAuditForAction(null)} />
           <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[85vh] my-auto animate-in zoom-in-95 duration-200">
             <div className="px-4 py-3.5 sm:px-6 sm:py-4.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -3160,6 +3163,7 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
       {/* MODAL: RESET PASSWORD / PIN */}
       {isResetPasswordModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#001E36]/65 backdrop-blur-sm animate-in fade-in duration-200">
+          <BackLayer onBack={() => setIsResetPasswordModalOpen(null)} />
           <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="p-6 text-center space-y-3">
               <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
@@ -3199,6 +3203,7 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
       {/* MODAL: DETAIL JADWAL SHIFT (CLICKED CARD) */}
       {selectedScheduleCard && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#001E36]/65 backdrop-blur-sm animate-in fade-in duration-200">
+          <BackLayer onBack={() => setSelectedScheduleCard(null)} />
           <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="px-6 py-4.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
               <div className="flex items-center gap-2.5">
@@ -3300,6 +3305,7 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
       {/* MODAL: TAMBAH / ATUR JADWAL KASIR */}
       {isAddScheduleModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#001E36]/65 backdrop-blur-sm animate-in fade-in duration-200">
+          <BackLayer onBack={() => setIsAddScheduleModalOpen(false)} />
           <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="px-6 py-4.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -3484,6 +3490,7 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
       {/* MODAL: DETAIL ROTA SHIFT CARD */}
       {selectedRotaCard && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#001E36]/65 backdrop-blur-sm animate-in fade-in duration-200">
+          <BackLayer onBack={() => setSelectedRotaCard(null)} />
           <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="px-6 py-4.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
               <div className="flex items-center gap-2.5">
@@ -3599,6 +3606,7 @@ export const CashierManagementView: React.FC<CashierManagementViewProps> = ({
       {/* MODAL: ADD SCHEDULE (ROTA MODAL) */}
       {isAddManualShiftModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#001E36]/65 backdrop-blur-sm animate-in fade-in duration-200">
+          <BackLayer onBack={() => setIsAddManualShiftModalOpen(false)} />
           <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="px-6 py-4.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
               <div className="flex items-center gap-2.5 min-w-0">

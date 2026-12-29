@@ -1,3 +1,4 @@
+import { BackLayer } from '../../nav/BackLayer';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { 
   Search, 
@@ -1227,6 +1228,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       {/* ========================================================= */}
       {activeDrawerTx && (
         <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-3 sm:p-6 bg-[#001E36]/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <BackLayer onBack={() => setActiveDrawerTx(null)} form={false} />
           {/* Backdrop with click-outside to close */}
           <div 
             onClick={() => setActiveDrawerTx(null)}
@@ -1572,6 +1574,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       {/* ========================================================= */}
       {showExportModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in">
+          <BackLayer onBack={() => setShowExportModal(false)} />
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
@@ -1652,6 +1655,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       {/* ========================================================= */}
       {showPrintModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in">
+          <BackLayer onBack={() => setShowPrintModal(false)} />
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">

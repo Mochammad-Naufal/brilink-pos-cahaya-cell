@@ -1,3 +1,4 @@
+import { BackLayer } from '../../nav/BackLayer';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { 
   Download, 
@@ -2058,6 +2059,7 @@ export const BusinessPerformanceView: React.FC<BusinessPerformanceViewProps> = (
           ========================================================================= */}
       {selectedServiceDetail && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in">
+          <BackLayer onBack={() => setSelectedServiceDetail(null)} form={false} />
           <div className="bg-white rounded-lg border border-slate-200 shadow-2xl w-full max-w-lg p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
@@ -2134,6 +2136,7 @@ export const BusinessPerformanceView: React.FC<BusinessPerformanceViewProps> = (
           ========================================================================= */}
       {showExportModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in">
+          <BackLayer onBack={() => setShowExportModal(false)} />
           <div className="bg-white rounded-lg border border-slate-200 shadow-2xl w-full max-w-md p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">

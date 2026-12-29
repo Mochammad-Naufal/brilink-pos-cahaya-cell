@@ -1,3 +1,4 @@
+import { BackLayer } from '../nav/BackLayer.tsx';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
@@ -78,6 +79,7 @@ export function ActionSlip({ groups, monitoring, watched, openedBy, onPick, onPi
 
   return createPortal(
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+      <BackLayer onBack={onClose} form={false} />
       <div className="fx-backdrop absolute inset-0 bg-[#001E36]/75" onClick={onClose} aria-hidden="true" />
       <div
         ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="struk-judul" onKeyDown={onKeyDown}

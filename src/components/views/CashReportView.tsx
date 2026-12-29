@@ -1,3 +1,4 @@
+import { BackLayer } from '../../nav/BackLayer';
 import { VarianceDecisionForm } from '../VarianceReviewModal';
 import type { ReviewDecision } from '../../owner/ownerApi';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
@@ -1719,6 +1720,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
       {/* MODAL DETAIL REKAP AUDIT KAS SHIFT */}
       {selectedDetailShift && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
+          <BackLayer onBack={() => setSelectedDetailShift(null)} form={false} />
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
             {/* Header Modal */}
             <div className="shrink-0 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200/80 flex items-center justify-between bg-slate-50/80">

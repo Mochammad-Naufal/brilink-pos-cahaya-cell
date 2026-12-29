@@ -1,3 +1,4 @@
+import { BackLayer } from '../nav/BackLayer';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { 
   LayoutGrid, 
@@ -371,6 +372,7 @@ export const AdaptiveNavigationRail: React.FC<AdaptiveNavigationRailProps> = ({
           ========================================================================= */}
       {isMobileOpen && (
         <div className="md:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true">
+          <BackLayer onBack={onMobileClose} form={false} />
           {/* Scrim Overlay (25% opacity) */}
           <div 
             className="fixed inset-0 bg-slate-900/25 backdrop-blur-[2px] transition-opacity duration-200"

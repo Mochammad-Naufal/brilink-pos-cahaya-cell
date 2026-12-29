@@ -1,3 +1,4 @@
+import { BackLayer } from '../nav/BackLayer';
 import React, { useState, useMemo } from 'react';
 import { 
   X, 
@@ -74,6 +75,7 @@ export const AllAccountsModal: React.FC<AllAccountsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-[#001E36]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150">
+      <BackLayer onBack={onClose} form={false} />
       <div 
         className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150"
         role="dialog"
