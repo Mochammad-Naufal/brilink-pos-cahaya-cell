@@ -192,7 +192,7 @@ export default function App() {
   );
 
   return (
-    <div className="h-screen w-full max-w-full bg-[#F4F6F9] text-[#001E36] flex flex-col antialiased overflow-hidden">
+    <div className="h-dvh w-full max-w-full bg-[#F4F6F9] text-[#001E36] flex flex-col antialiased overflow-hidden">
       {/* 1. Header & Navigasi: Full-Width Top Navigation Bar (Edge-to-Edge) */}
       <header className="shrink-0 relative z-50 w-full bg-white border-b border-slate-200/90 px-3.5 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 shadow-xs select-none">
         <div className="w-full flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 lg:gap-4">

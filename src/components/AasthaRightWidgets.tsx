@@ -695,7 +695,7 @@ export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> =
       {/* Bottom Card: Ringkasan Arus Kas (data nyata dari pembukuan; mengisi sisa tinggi kolom) */}
       <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-2xs flex-1 flex flex-col justify-between gap-3">
         <div>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-xs sm:text-[13px] font-extrabold text-[#001E36]">Ringkasan Arus Kas</h4>
 
             <div className="bg-slate-100 p-0.5 rounded-full flex items-center gap-0.5 text-[10px]" role="tablist" aria-label="Periode arus kas">
@@ -730,15 +730,18 @@ export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> =
             </div>
           ) : (
             <>
-              <div className="mt-2.5 flex items-baseline justify-between gap-2">
-                <div className="min-w-0">
+              <div className="mt-2.5 flex flex-wrap items-end justify-between gap-x-3 gap-y-1.5">
+                <div>
                   <span className="text-[10px] text-slate-400 font-medium block">Arus Kas Bersih</span>
-                  <span className={`text-base sm:text-lg font-extrabold tabular-nums tracking-tight block mt-0.5 ${cashflow.net < 0 ? 'text-rose-600' : 'text-[#001E36]'}`}>
+                  <span className={`text-base sm:text-lg font-extrabold tabular-nums tracking-tight block mt-0.5 whitespace-nowrap ${cashflow.net < 0 ? 'text-rose-600' : 'text-[#001E36]'}`}>
                     {rupiahSigned(cashflow.net)}
                   </span>
                 </div>
+                {/* Persentase hanya masuk akal bila kedua periode sama-sama untung dan selisihnya wajar; selain itu tampilkan angkanya. */}
                 {cashflow.growthPercent === null ? (
-                  <span className="text-[10px] font-bold text-slate-500 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200 whitespace-nowrap">Belum ada pembanding</span>
+                  <span className="text-[10px] font-bold text-slate-600 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200 whitespace-nowrap">Belum ada pembanding</span>
+                ) : cashflow.net < 0 || cashflow.previousNet < 0 || Math.abs(cashflow.growthPercent) > 999 ? (
+                  <span className="text-[10px] font-bold text-slate-600 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200 whitespace-nowrap">Periode sebelumnya {rupiahSigned(cashflow.previousNet)}</span>
                 ) : (
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${cashflow.growthPercent >= 0 ? 'text-emerald-600 bg-emerald-50 border-emerald-100' : 'text-rose-600 bg-rose-50 border-rose-100'}`}>
                     {cashflow.growthPercent > 0 ? '+' : ''}{cashflow.growthPercent.toLocaleString('id-ID')}% vs periode sebelumnya
@@ -773,14 +776,14 @@ export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> =
             <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
               {([
                 { title: 'Kas tunai', flow: cashflow.cash },
-                { title: 'Rekening bank & digital', flow: cashflow.accounts },
+                { title: 'Rekening', flow: cashflow.accounts },
               ] as const).map(({ title, flow }, i) => (
                 <div key={title} style={i === 0 ? { borderRight: '0.5px solid rgba(226, 232, 240, 0.9)' } : undefined} className={i === 0 ? 'pr-2.5' : 'pl-1'}>
                   <span className="text-[10px] text-slate-500 font-bold block truncate">{title}</span>
                   {([['Masuk', flow.in, 'text-[#001E36]'], ['Keluar', flow.out, 'text-[#001E36]'], ['Bersih', flow.net, flow.net < 0 ? 'text-rose-600' : 'text-emerald-700']] as const).map(([label, value, tone]) => (
-                    <div key={label} className="flex items-baseline justify-between gap-1 mt-0.5">
+                    <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-1 mt-0.5">
                       <span className="text-[10px] text-slate-400 font-medium">{label}</span>
-                      <span className={`text-[11px] sm:text-xs font-extrabold tabular-nums ${tone}`}>{rupiahSigned(value)}</span>
+                      <span className={`ml-auto whitespace-nowrap text-[11px] sm:text-xs font-extrabold tabular-nums ${tone}`}>{rupiahSigned(value)}</span>
                     </div>
                   ))}
                 </div>
