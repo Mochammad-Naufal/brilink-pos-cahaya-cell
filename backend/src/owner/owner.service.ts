@@ -129,16 +129,23 @@ export class OwnerService {
          FROM outlets o WHERE o.business_id = $1 AND o.is_active ORDER BY o.name`,
       [actor.businessId, today],
     );
-    // Tiga mutasi terakhir tiap rekening tidak terikat periode: Owner mencocokkannya dengan m-banking.
+    // Tiga transaksi terakhir tiap rekening, tidak terikat periode: Owner mencocokkannya dengan m-banking.
+    // Satu jurnal satu baris: fee dalam yang memotong rekening yang sama digabung ke transaksinya.
     const accounts = await this.db.query<{
       id: string; name: string; institution_name: string | null; masked: string | null; balance: string; category: string;
-      recent: { id: string; at: string; description: string; side: 'DEBIT' | 'CREDIT'; amount: number; running: number | null }[];
+      recent: { id: string; at: string; description: string; delta: number; fee: number; running: number | null }[];
     }>(
       `SELECT a.id, a.name, a.institution_name, a.account_number_masked masked, a.current_balance balance, a.category,
               COALESCE((SELECT json_agg(m ORDER BY m.seq DESC) FROM (
-                SELECT l.id, l.seq, l.occurred_at "at", COALESCE(l.description, j.description, '-') description, l.side, l.amount, l.running_balance_after running
+                SELECT l.journal_entry_id id, max(l.seq) seq, max(l.occurred_at) "at",
+                       (array_agg(COALESCE(l.description, j.description, '-') ORDER BY l.amount DESC, l.seq))[1] description,
+                       sum(CASE l.side WHEN 'DEBIT' THEN l.amount ELSE -l.amount END) delta,
+                       CASE WHEN count(*) > 1 THEN COALESCE(sum(l.amount) FILTER (WHERE l.side = 'CREDIT' AND l.description LIKE 'Fee dalam %'), 0) ELSE 0 END fee,
+                       (array_agg(l.running_balance_after ORDER BY l.seq DESC))[1] running
                   FROM ledger_entries l JOIN journal_entries j ON j.id = l.journal_entry_id
-                 WHERE l.operational_account_id = a.id ORDER BY l.seq DESC LIMIT 3) m), '[]'::json) recent
+                 WHERE l.operational_account_id = a.id
+                   AND l.seq >= COALESCE((SELECT min(x.seq) FROM (SELECT seq FROM ledger_entries WHERE operational_account_id = a.id ORDER BY seq DESC LIMIT 15) x), 0)
+                 GROUP BY l.journal_entry_id ORDER BY max(l.seq) DESC LIMIT 3) m), '[]'::json) recent
          FROM operational_accounts a WHERE a.business_id = $1 AND a.is_active AND a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')
           AND ($2::uuid IS NULL OR a.outlet_id = $2) ORDER BY a.current_balance DESC, a.name`,
       [actor.businessId, outletId],
@@ -177,10 +184,10 @@ export class OwnerService {
       accounts: accounts.rows.map((a) => ({
         id: a.id, bankName: a.institution_name ?? a.name, accountType: a.name, number: a.masked, balance: n(a.balance),
         lastAt: a.recent[0] ? fmtDateTimeShort(new Date(a.recent[0].at)) : null,
-        // Sisi debit pada akun aset menambah saldo, jadi bertanda plus.
+        // Sisi debit pada akun aset menambah saldo, jadi bertanda plus. `fee` = fee dalam yang sudah termasuk di `amount`.
         recent: a.recent.map((m) => ({
           id: m.id, at: fmtDateTimeShort(new Date(m.at)), description: m.description,
-          amount: m.side === 'DEBIT' ? m.amount : -m.amount, balance: m.running,
+          amount: m.delta, fee: m.fee, balance: m.running,
         })),
       })),
     };

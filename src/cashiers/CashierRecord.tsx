@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { History, VarianceReviewModal, varianceText } from '../components/VarianceReviewModal';
+import { History, varianceText } from '../components/VarianceDecision';
+import { ReviewSheet } from '../owner/ReviewSheet';
 import { settledLabel } from '../debts/debtsApi.ts';
 import { ownerApi, type CashierVariance } from '../owner/ownerApi.ts';
 import { btnAccent, btnGhost } from '../schedule/fx.tsx';
@@ -17,7 +18,6 @@ const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 export function PendingVariances({ cashierId, today, refreshKey, onChanged }: { cashierId: string; today: string; refreshKey: number; onChanged: () => void }) {
   const { data, error, reload } = useLoad(() => ownerApi.cashierRecord(cashierId, today, today), refreshKey);
   const [item, setItem] = useState<OwnerActionItem | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   if (error && !data) return <p role="alert" className="text-sm text-red-600">Selisih yang belum ditinjau tidak bisa dimuat: {error}</p>;
   if (!data || (data.pending.length === 0 && !item)) return null;
@@ -36,22 +36,26 @@ export function PendingVariances({ cashierId, today, refreshKey, onChanged }: { 
                 {p.recountStatus && <p className="mt-1 text-xs font-bold text-amber-800">{p.recountStatus === 'REQUESTED' ? 'Menunggu kasir menghitung ulang laci' : 'Hasil hitung ulang sudah masuk, perlu keputusan'}</p>}
                 {!p.recountStatus && p.status === 'investigated' && <p className="mt-1 text-xs font-bold text-slate-600">Sudah ditinjau, masih dipantau{p.reviewNote ? `: ${p.reviewNote}` : ''}</p>}
               </div>
-              <button className={`${btnAccent} shrink-0`} onClick={() => { setFailed(null); setItem(p); }}>Tinjau</button>
+              <button className={`${btnAccent} shrink-0`} onClick={() => setItem(p)}>Tinjau</button>
             </li>
           );
         })}
       </ul>
       {data.pending.length > 2 && <button type="button" className={btnGhost} onClick={() => setAll((v) => !v)}>{all ? 'Tampilkan lebih sedikit' : `Lihat ${data.pending.length - 2} selisih lain yang perlu ditinjau`}</button>}
-      {failed && <p role="alert" className="text-sm text-red-600">{failed}</p>}
-      <VarianceReviewModal
-        item={item}
-        onClose={() => setItem(null)}
-        onChanged={() => void reload()}
-        onDecide={async (shiftId, d, phase) => {
-          try { await ownerApi.reviewShift(shiftId, d, phase); setFailed(null); onChanged(); return true; }
-          catch (e) { setFailed(errorText(e)); setItem(null); return false; }
-        }}
-      />
+      {item?.shiftId && (
+        <ReviewSheet
+          key={item.id}
+          item={item}
+          backLabel="Kembali"
+          onClose={() => setItem(null)}
+          onChanged={() => void reload()}
+          onDecide={async (shiftId, d, phase) => {
+            try { await ownerApi.reviewShift(shiftId, d, phase); } catch (e) { return errorText(e); }
+            onChanged();
+            return null;
+          }}
+        />
+      )}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowUpRight, Building2, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
+import { Building2, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import { OperationalAccount } from '../types/dashboard';
 import { ownerApi, type Cashflow } from '../owner/ownerApi';
 import { formatIDR } from '../utils/format';
@@ -81,36 +81,18 @@ export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> =
     <div className="h-full flex flex-col justify-between gap-4">
       {/* Top Card: Rekening Operasional (Scalable Multi-Account Virtual Showcase) */}
       <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-2xs space-y-3 shrink-0">
-        {/* Header Lockup: Title, Total Balance Pill, and Expand to All Accounts */}
-        <div className="flex items-center justify-between pb-0.5">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#001E36] text-white flex items-center justify-center font-bold shadow-2xs shrink-0">
-              <Building2 className="w-4 h-4 text-[#FF6600]" />
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h4 className="text-xs font-bold text-[#001E36]">Rekening Operasional</h4>
-                <span className="text-[10px] font-extrabold text-[#00529C] bg-[#00529C]/10 border border-[#00529C]/20 px-2 py-0.5 rounded-full tabular-nums whitespace-nowrap">
-                  {formatIDR(totalDigitalBalance)}
-                </span>
-              </div>
-              <span className="block mt-0.5 text-[10px] text-slate-500 font-medium">{accounts.length} rekening, menurut catatan aplikasi</span>
-            </div>
+        <div className="flex items-center gap-2.5 pb-0.5">
+          <div className="w-9 h-9 rounded-xl bg-[#001E36] flex items-center justify-center shrink-0">
+            <Building2 className="w-4.5 h-4.5 text-[#FF6600]" />
           </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              onClick={() => setIsAllAccountsModalOpen(true)}
-              className="p-1.5 rounded-xl text-[#00529C] hover:text-[#001E36] hover:bg-sky-50 transition-all cursor-pointer font-bold text-xs inline-flex items-center gap-0.5"
-              title="Buka Semua Rekening Operasional"
-            >
-              <span className="text-[10px] hidden sm:inline">Lihat</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
+          <div className="min-w-0">
+            <h4 className="text-sm font-bold leading-snug text-[#001E36]">Rekening Operasional</h4>
+            <p className="mt-0.5 text-xs text-slate-600">{accounts.length} rekening, <b className="whitespace-nowrap tabular-nums text-[#00529C]">{formatIDR(totalDigitalBalance)}</b></p>
           </div>
         </div>
 
         {/* Multi-Account Carousel Switcher Bar */}
+        {accounts.length > 1 && (
         <div className="flex items-center justify-between gap-1 text-[11px] bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-100">
           {/* Carousel Prev/Next Buttons & Current Index */}
           <div className="flex items-center gap-1.5">
@@ -156,16 +138,8 @@ export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> =
             ))}
           </div>
 
-          {/* Quick "Semua" shortcut */}
-          <button
-            type="button"
-            onClick={() => setIsAllAccountsModalOpen(true)}
-            className="text-[10px] font-bold text-[#00529C] hover:text-[#001E36] px-1.5 py-0.5 rounded hover:bg-slate-200/50 transition-colors inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
-          >
-            <span>Semua ({accounts.length})</span>
-            <ArrowUpRight className="w-2.5 h-2.5" />
-          </button>
         </div>
+        )}
 
         {/* Featured Virtual Bank Account Card */}
         {currentAccount && (() => {
@@ -221,20 +195,16 @@ export const AasthaOperationalWidgets: React.FC<AasthaOperationalWidgetsProps> =
           );
         })()}
 
-        {/* Progressive Disclosure Teaser: Other Accounts Preview & Expand Trigger */}
-        <div className="flex items-center justify-between text-xs px-1 text-slate-500 pt-0.5">
-          <span className="text-[10px] text-slate-400 truncate">
-            {accounts.length > 1 ? `+${accounts.length - 1} rekening lainnya (${formatIDR(totalDigitalBalance - (currentAccount?.balance || 0))})` : accounts.length === 0 ? "Belum ada rekening" : ""}
-          </span>
+        {accounts.length === 0 && <p className="text-sm text-slate-600">Belum ada rekening. Tambahkan di Pengaturan, bagian Rekening dan kas.</p>}
+        {accounts.length > 0 && (
           <button
             type="button"
             onClick={() => setIsAllAccountsModalOpen(true)}
-            className="text-[10px] font-bold text-[#00529C] hover:text-[#001E36] shrink-0 whitespace-nowrap cursor-pointer inline-flex items-center gap-0.5 hover:underline"
+            className="h-12 w-full cursor-pointer rounded-[14px] bg-[#E6F0F9] text-sm font-bold text-[#00529C] transition-colors hover:bg-[#D3E5F4] focus-visible:outline-3 focus-visible:-outline-offset-2 focus-visible:outline-[#FF6600]"
           >
-            <span>Daftar Lengkap</span>
-            <ArrowUpRight className="w-2.5 h-2.5" />
+            Lihat semua rekening
           </button>
-        </div>
+        )}
       </div>
 
       {/* Bottom Card: Ringkasan Arus Kas (data nyata dari pembukuan; mengisi sisa tinggi kolom) */}

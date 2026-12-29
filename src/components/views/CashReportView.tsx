@@ -1,5 +1,5 @@
 import { BackLayer } from '../../nav/BackLayer';
-import { VarianceDecisionForm } from '../VarianceReviewModal';
+import { VarianceDecisionForm } from '../VarianceDecision';
 import type { ReviewDecision } from '../../owner/ownerApi';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { 

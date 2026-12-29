@@ -33,7 +33,7 @@ import { AdaptiveNavigationRail } from './components/AdaptiveNavigationRail';
 
 // Modals
 import { TransactionDetailModal } from './components/TransactionDetailModal';
-import { VarianceReviewModal } from './components/VarianceReviewModal';
+import { ReviewSheet } from './owner/ReviewSheet';
 import { CustomDateRangeModal } from './components/CustomDateRangeModal';
 import { useAuth } from './auth/AuthContext.tsx';
 import { SettingsView } from './settings/SettingsView.tsx';
@@ -134,6 +134,13 @@ export default function App() {
       setNotice(failMessage(e));
       return false;
     }
+  };
+
+  /** Untuk pop-up tinjauan: kesalahan ditampilkan di pop-upnya, bukan di belakangnya. */
+  const decideVariance = async (shiftId: string, decision: ReviewDecision, phase?: 'OPENING' | 'CLOSING'): Promise<string | null> => {
+    try { await ownerApi.reviewShift(shiftId, decision, phase); } catch (e) { return failMessage(e); }
+    void reload();
+    return null;
   };
 
   const [reviewingVariance, setReviewingVariance] = useState<OwnerActionItem | null>(null);
@@ -420,12 +427,17 @@ export default function App() {
         onClose={() => setSelectedTransaction(null)}
       />
 
-      <VarianceReviewModal
-        item={reviewingVariance}
-        onDecide={handleReviewShift}
-        onChanged={() => void reload()}
-        onClose={closeReview}
-      />
+      {reviewingVariance?.shiftId && (
+        <ReviewSheet
+          key={reviewingVariance.id}
+          item={reviewingVariance}
+          onDecide={decideVariance}
+          onChanged={() => void reload()}
+          onClose={closeReview}
+          backLabel="Kembali ke daftar"
+          waiting={bellEntries.length}
+        />
+      )}
 
       {slip === 'bell' && (
         <BellPanel

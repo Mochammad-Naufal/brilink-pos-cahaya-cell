@@ -247,7 +247,7 @@ describe.skipIf(!url)('Gaji kasir (e2e)', () => {
     // kasir melihat semuanya, tanpa nama akun atau pelaku; tanda "sudah dilihat" hanya miliknya
     const mine = (await call('get', '/cashier/salary', c.token).expect(200)).body.slips.find((x: { id: string }) => x.id === id);
     expect(mine.corrections).toHaveLength(2); expect(JSON.stringify(mine)).not.toMatch(/accountName|Owner Uji/);
-    const ch = (await call('get', '/cashier/salary/changes', c.token).expect(200)).body.changes; expect(ch).toHaveLength(2); expect(JSON.stringify(ch)).not.toContain('000');
+    const ch = (await call('get', '/cashier/salary/changes', c.token).expect(200)).body.changes; expect(ch).toHaveLength(2); expect(JSON.stringify(ch.map((x: object) => ({ ...x, id: '' })))).not.toContain('000'); // tanpa nominal; id acak bisa kebetulan memuat 000
     const ids = ch.map((x: { id: string }) => x.id);
     await call('post', '/cashier/salary/seen', (await newCashier()).token, { ids }).expect(200);
     expect((await call('get', '/cashier/salary/changes', c.token)).body.changes).toHaveLength(2);

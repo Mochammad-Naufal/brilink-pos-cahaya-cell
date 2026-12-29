@@ -69,8 +69,8 @@ export interface OperationalAccount {
   balance: number;
   /** Waktu mutasi terakhir, mis. "20 Des 17:26 WIB"; null bila belum ada. */
   lastAt: string | null;
-  /** Tiga mutasi terakhir, terbaru dulu. `amount` bertanda: plus menambah saldo. */
-  recent: { id: string; at: string; description: string; amount: number; balance: number | null }[];
+  /** Tiga transaksi terakhir, terbaru dulu. `amount` bertanda (plus menambah saldo) dan sudah termasuk fee dalam `fee`. */
+  recent: { id: string; at: string; description: string; amount: number; fee: number; balance: number | null }[];
 }
 
 export interface TransactionActivityLog {

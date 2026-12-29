@@ -47,7 +47,7 @@ export function BellPanel({ entries, monitoring, watched, onPick, onPickWatched,
   ].filter(Boolean).join(', ');
 
   return createPortal(
-    <div className="fixed inset-0 z-[60]" style={{ visibility: box ? undefined : 'hidden' }}>
+    <div className="fixed inset-0 z-[60]" style={{ opacity: box ? undefined : 0 }}>
       <BackLayer onBack={onClose} form={false} />
       <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
       <div className="fx-backdrop pointer-events-none absolute inset-x-0 bottom-0 bg-[#001E36]/30 sm:hidden" style={{ top: box?.top }} aria-hidden="true" />

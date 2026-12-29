@@ -116,6 +116,19 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
     expect(a.recent[1].balance).toBe(a.recent[2].balance - 200_000);
     expect(a.lastAt).toBe(a.recent[0].at);
     expect(accounts.find((x: { id: string }) => x.id === empty)).toMatchObject({ balance: 0, lastAt: null, recent: [] });
+
+    expect(a.recent[1].fee).toBe(0);
+
+    // Fee dalam yang memotong rekening yang sama digabung ke transaksinya, jadi tetap tiga transaksi, bukan tiga baris buku.
+    const bri = (await request(http()).post('/api/v1/settings/services').set(as(owner)).send({
+      name: `Tarik BRI ${rand()}`, fundFlow: 'ACCOUNT_IN_CASH_OUT', tiers: [{ minAmount: 0, maxAmount: null, feeAmount: 0, systemFee: 5_000, commissionPercent: 0 }],
+    }).expect(201)).body.id;
+    await k.trx({ serviceId: bri, principalAccountId: bank, principalAmount: 150_000 }).expect(201);
+    const after = (await get('overview').expect(200)).body.accounts.find((x: { id: string }) => x.id === bank);
+    expect(after.recent).toHaveLength(3);
+    expect(after.recent[0]).toMatchObject({ amount: 145_000, fee: 5_000, balance: after.balance });
+    expect(after.recent[0].description).toMatch(/^Tarik BRI/);
+    expect(after.recent[1]).toMatchObject({ amount: a.recent[0].amount, balance: a.balance });
   });
 
   it('ringkasan: KPI harian naik tepat sebesar transaksi baru; grafik dan rekening ikut', async () => {

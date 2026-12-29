@@ -56,6 +56,12 @@ export interface VarianceInfo {
     id: string; status: 'REQUESTED' | 'PENDING_REVIEW' | 'MATCHED' | 'APPLIED' | 'DISMISSED' | 'CANCELLED'; message: string | null; requestedAt: string;
     cashierNote: string | null; countedAt: string | null; expected: number | null; actual: number | null; variance: number | null; stale: boolean;
   } | null;
+  /** Rekening yang selisih, laci lebih dulu. Kosong bila kasir lupa menutup shift (tidak ada hitungan). */
+  lines: { name: string; isDrawer: boolean; expected: number; actual: number; variance: number; note: string | null }[];
+  /** Koreksi dari hitung ulang yang sudah dipakai; selisih akhir = selisih semula + ini. */
+  adjusted: number;
+  /** `occurredAt` berupa waktu ISO. */
+  history: VarianceHistoryEntry[];
   canRequest: boolean;
   blockedReason: string | null;
 }

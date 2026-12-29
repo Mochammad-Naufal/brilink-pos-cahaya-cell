@@ -27,23 +27,23 @@ function AccountRow({ account, color, total }: { account: OperationalAccount; co
     <li className={`border-b border-slate-200 transition-colors last:border-b-0 ${open ? 'bg-[#F0F6FB]' : ''}`}>
       <button
         type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="flex min-h-[74px] w-full cursor-pointer items-center gap-3 px-5 py-2.5 text-left hover:bg-[#F0F6FB] focus-visible:outline-3 focus-visible:-outline-offset-2 focus-visible:outline-[#FF6600] md:px-6"
+        className="flex min-h-[74px] w-full cursor-pointer items-center gap-2.5 px-4 py-2.5 text-left hover:bg-[#F0F6FB] min-[390px]:gap-3 min-[390px]:px-5 focus-visible:outline-3 focus-visible:-outline-offset-2 focus-visible:outline-[#FF6600] md:px-6"
       >
         <span aria-hidden="true" className="mt-[7px] h-3 w-3 shrink-0 self-start rounded-[3px]" style={{ background: color }} />
-        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+        <span className="flex min-w-0 flex-1 items-center justify-between gap-x-2.5">
           <span className="min-w-0"><span className="block break-words text-base font-bold leading-snug">{account.accountType}</span><span className="mt-0.5 block text-[13px] text-slate-600">{account.lastAt ? <>Terakhir {account.lastAt.slice(0, 6)}<span className="max-[389px]:hidden"> {clock(account.lastAt)}</span></> : 'Belum ada mutasi'}</span></span>
-          <span className="ml-auto text-right tabular-nums"><span className="block whitespace-nowrap text-base font-extrabold min-[390px]:text-[17px] leading-snug">{formatIDR(account.balance)}</span><span className="mt-0.5 block text-[13px] text-slate-600">{share > 0 && share < 1 ? 'kurang dari 1' : Math.round(share)}%</span></span>
+          <span className="shrink-0 text-right tabular-nums"><span className="block whitespace-nowrap text-base font-extrabold min-[390px]:text-[17px] leading-snug">{formatIDR(account.balance)}</span><span className="mt-0.5 block text-[13px] text-slate-600">{share > 0 && share < 1 ? 'kurang dari 1' : Math.round(share)}%</span></span>
         </span>
         <ChevronDown aria-hidden="true" className={`h-[18px] w-[18px] shrink-0 text-slate-600 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="fx-fade pb-2.5 pl-11 pr-5 md:pl-12 md:pr-6">
+        <div className="fx-fade pb-2.5 pl-[38px] pr-4 min-[390px]:pl-11 min-[390px]:pr-5 md:pl-12 md:pr-6">
           {account.recent.length === 0 && <p className="border-t border-[#D3DFEA] py-3 text-sm text-slate-600">Belum ada mutasi di rekening ini.</p>}
           <ul>
             {account.recent.map((m) => (
               <li key={m.id} className="grid min-h-[50px] grid-cols-[54px_minmax(0,1fr)_auto] items-center gap-2 border-t border-[#D3DFEA] py-1.5">
                 <span className="text-[13px] tabular-nums text-slate-600">{m.at.slice(0, 6)}</span>
-                <span className="break-words text-sm font-semibold leading-snug">{m.description}</span>
+                <span className="min-w-0 break-words text-sm font-semibold leading-snug">{m.description}{m.fee > 0 && <span className="mt-px block text-xs font-normal text-slate-600">sudah dipotong fee {formatIDR(m.fee)}</span>}</span>
                 <span className="text-right tabular-nums"><span className={`block whitespace-nowrap text-sm font-extrabold ${m.amount < 0 ? '' : 'text-[#0B6B45]'}`}>{signed(m.amount)}</span>{m.balance !== null && <span className="mt-px block whitespace-nowrap text-xs text-slate-600">{formatIDR(m.balance)}</span>}</span>
               </li>
             ))}
@@ -57,7 +57,7 @@ function AccountRow({ account, color, total }: { account: OperationalAccount; co
 
 const NOTE = 'Saldo menurut catatan aplikasi. Cocokkan dengan m-banking secara berkala.';
 
-/** Pop-up Rekening Operasional: total, pita pembagian saldo, dan tiga mutasi terakhir tiap rekening. */
+/** Pop-up Rekening Operasional: total, pita pembagian saldo, dan tiga transaksi terakhir tiap rekening. */
 export function AccountsBoard({ accounts, onClose, onOpenMutations }: { accounts: OperationalAccount[]; onClose: () => void; onOpenMutations: () => void }) {
   const { ref, onKeyDown } = useDialogFocus(onClose);
   const total = accounts.reduce((s, a) => s + a.balance, 0);

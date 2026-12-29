@@ -71,6 +71,21 @@ export class RecountService {
          FROM drawer_recounts WHERE shift_id = $1 AND phase = $2 ORDER BY requested_at DESC LIMIT 1`,
       [s.id, phase],
     );
+    // Rekening yang selisih (dan lacinya), penjelasan kasir per rekening, koreksi dari hitung ulang yang sudah dipakai, dan riwayat kejadiannya.
+    const lines = (await this.db.query<{ name: string; is_drawer: boolean; expected_balance: string; actual_balance: string; variance: string; note: string | null }>(
+      `SELECT a.name, a.id = $2 is_drawer, c.expected_balance, c.actual_balance, c.variance, c.note
+         FROM ${phase === 'OPENING' ? 'shift_account_openings' : 'shift_account_closings'} c JOIN operational_accounts a ON a.id = c.operational_account_id
+        WHERE c.shift_id = $1 AND c.variance <> 0 ORDER BY a.id = $2 DESC, a.name`,
+      [s.id, s.drawer_id],
+    )).rows;
+    const applied = (await this.db.query<{ total: string }>(
+      `SELECT COALESCE(sum(variance), 0) total FROM drawer_recounts WHERE shift_id = $1 AND phase = $2 AND status = 'APPLIED'`, [s.id, phase],
+    )).rows[0];
+    const history = (await this.db.query<{ event_type: string; occurred_at: Date; actor: string | null; note: string | null; amount: string }>(
+      `SELECT e.event_type, e.occurred_at, u.full_name actor, e.note, e.amount FROM variance_events e LEFT JOIN users u ON u.id = e.actor_user_id
+        WHERE e.business_id = $1 AND e.shift_id = $2 AND e.source::text = $3 ORDER BY e.occurred_at, e.created_at`,
+      [actor.businessId, s.id, phase === 'OPENING' ? 'SHIFT_OPENING' : 'SHIFT'],
+    )).rows;
     const r = rc[0];
     const active = !!r && ['REQUESTED', 'PENDING_REVIEW'].includes(r.status);
     const block = active ? null : this.blocked(s, phase);
@@ -83,6 +98,9 @@ export class RecountService {
         /** Laci sudah dihitung lagi setelah hasil ini, jadi hasilnya tidak boleh dibukukan. */
         stale: r.status === 'PENDING_REVIEW' && (await countedSince(this.db, [s.drawer_id], r.counted_at!)).length > 0,
       } : null,
+      lines: lines.map((l) => ({ name: l.name, isDrawer: l.is_drawer, expected: Number(l.expected_balance), actual: Number(l.actual_balance), variance: Number(l.variance), note: l.note })),
+      adjusted: Number(applied.total),
+      history: history.map((h) => ({ eventType: h.event_type, occurredAt: h.occurred_at, actorName: h.actor, note: h.note, amount: Number(h.amount) })),
       canRequest: !active && !block,
       blockedReason: block?.message ?? null,
     };

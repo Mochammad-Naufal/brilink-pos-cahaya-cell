@@ -82,6 +82,8 @@ describe.skipIf(!url)('Detail kasir dan hitung ulang laci (e2e)', () => {
     const closing = await info(s1, 'CLOSING');
     expect(closing.lastCount).toMatchObject({ kind: 'OPENING', amount: 1_990_000 });
     expect(closing.movements).toMatchObject({ total: 1, net: 105_000 }); // jurnal selisih tidak ikut
+    expect(closing.lines).toEqual([expect.objectContaining({ isDrawer: true, expected: 2_095_000, actual: 2_090_000, variance: -5_000, note: 'Salah kembalian' })]);
+    expect(closing).toMatchObject({ adjusted: 0, history: [{ eventType: 'DETECTED', amount: -5_000 }] });
     await grantNow(pool, c.id);
     const s2 = await openWith(c, -50_000);
     expect(await info(s2)).toMatchObject({ lastCount: { kind: 'CLOSING', amount: 2_090_000 }, movements: { total: 0, net: 0, recent: [] }, recount: null, canRequest: true });
@@ -120,6 +122,9 @@ describe.skipIf(!url)('Detail kasir dan hitung ulang laci (e2e)', () => {
     const both = await Promise.all([1, 2].map(() => call('post', `/owner/recounts/${req.id}/decide`, owner, { apply: true })));
     expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(await bal(c.drawer)).toBe(1_980_000);
+    const seen = await info(s);
+    expect(seen).toMatchObject({ adjusted: 30_000, lines: [{ variance: -50_000 }] }); // selisih akhir yang ditampilkan ke Owner = -20.000
+    expect(seen.history.map((h: { eventType: string }) => h.eventType)).toEqual(['DETECTED', 'RECOUNT_REQUESTED', 'MONITORING', 'RECOUNT_DIFFERENT', 'RECOUNT_APPLIED']);
 
     await review(s, 'opening-review', { status: 'RESOLVED', outcome: 'CASHIER_FAULT', note: 'Diakui kasir' }).expect(200);
     expect((await events(s)).map((e) => [e.event_type, e.amount])).toEqual([
@@ -146,7 +151,7 @@ describe.skipIf(!url)('Detail kasir dan hitung ulang laci (e2e)', () => {
     await pool.query(`UPDATE shifts SET status = 'CLOSED', closed_at = now() WHERE status = 'OPEN'`);
     const b = await newCashier();
     const sb = (await b.open(await b.counts({ [bank]: { actualBalance: (await bal(bank)) + 1_000, note: 'Bunga' } })).expect(201)).body.shift.id;
-    expect(await info(sb)).toMatchObject({ canRequest: false });
+    expect(await info(sb)).toMatchObject({ canRequest: false, lines: [{ isDrawer: false, variance: 1_000, note: 'Bunga' }] });
     expect((await ask(sb).expect(409)).body.code).toBe('NO_DRAWER_VARIANCE');
   });
 
