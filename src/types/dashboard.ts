@@ -24,6 +24,11 @@ export interface FinancialKPIs {
   cashLimit: number;
   growthTx: number;
   growthProfit: number;
+  /** Letak uang tunai: laci semua kasir, Kas Induk, dan Brankas. */
+  cashDetail: { drawer: number; main: number; safe: number };
+  profitDetail: { fee: number; commission: number; systemFee: number };
+  /** Periode sebelumnya dengan panjang yang sama. */
+  previous: { transactions: number; volume: number; profit: number };
 }
 
 export interface DailyPerformancePoint {
@@ -33,6 +38,7 @@ export interface DailyPerformancePoint {
   txCount: number;
   cashVolume: number;
   digitalVolume: number;
+  profit: number;
 }
 
 export interface AttentionItem {

@@ -116,6 +116,21 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
     expect(after.kpis.cashBalance - before.kpis.cashBalance).toBe(-495_000);
     expect(after.kpis.digitalBalance - before.kpis.digitalBalance).toBe(5_510_000);
 
+    // rincian harus berjumlah sama dengan angka besarnya
+    const { cashDetail: cd, profitDetail: pd } = after.kpis;
+    expect(cd.drawer + cd.main + cd.safe).toBe(after.kpis.cashBalance);
+    expect(cd.drawer - before.kpis.cashDetail.drawer).toBe(-495_000);
+    expect(pd.fee + pd.commission - pd.systemFee).toBe(after.kpis.estimatedProfit);
+    expect(pd.fee - before.kpis.profitDetail.fee).toBe(15_000);
+    expect(after.kpis.previous).toEqual({ transactions: expect.any(Number), volume: expect.any(Number), profit: expect.any(Number) });
+    // periode 1 hari: grafik dilengkapi menjadi 7 hari; periode 30 hari mengikuti periodenya
+    expect(after.chart).toMatchObject({ to: after.range.to, days: expect.any(Array) });
+    expect(after.chart.days).toHaveLength(7);
+    expect(after.chart.days.at(-1)).toMatchObject({ txCount: after.kpis.totalTransactions, volume: after.kpis.totalVolume, profit: after.kpis.estimatedProfit });
+    const month = (await get('overview?period=30d').expect(200)).body;
+    expect(month.chart.days).toHaveLength(30);
+    expect(month.chart.days.reduce((a: number, d: { profit: number }) => a + d.profit, 0)).toBe(month.kpis.estimatedProfit);
+
     expect(after.performance7).toHaveLength(7);
     expect(after.performance30).toHaveLength(30);
     const todayPoint = after.performance7.at(-1);

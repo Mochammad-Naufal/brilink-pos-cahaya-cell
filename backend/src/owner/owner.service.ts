@@ -8,7 +8,7 @@ import { recordVarianceEvent } from '../common/variance-events.js';
 import { debtRemainingSql, openCashierDebt } from '../common/cashier-debts.js';
 import { DatabaseService } from '../database/database.service.js';
 import type { Actor } from '../settings/services.service.js';
-import { type DateRange, addDays, dayName, fmtDate, fmtDateTimeShort, fmtTime, inRangeSql, isoDate, previousRange, resolveRange, shortDay } from './owner.dates.js';
+import { type DateRange, addDays, dayName, diffDays, fmtDate, fmtDateTimeShort, fmtTime, inRangeSql, isoDate, previousRange, resolveRange, shortDay } from './owner.dates.js';
 import type { RangeQuery, ReviewShiftDto } from './owner.schemas.js';
 
 const n = (v: string | number | null | undefined) => Number(v ?? 0);
@@ -36,20 +36,23 @@ export class OwnerService {
   constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
 
   private async totals(businessId: string, r: DateRange, outletId: string | null) {
-    const { rows } = await this.db.query<{ cnt: string; vol: string; fee: string }>(
-      `SELECT count(*) cnt, COALESCE(sum(principal_amount), 0) vol, COALESCE(sum(actual_fee + commission_amount - system_fee), 0) fee
+    const { rows } = await this.db.query<{ cnt: string; vol: string; fee: string; commission: string; system_fee: string }>(
+      `SELECT count(*) cnt, COALESCE(sum(principal_amount), 0) vol, COALESCE(sum(actual_fee), 0) fee,
+              COALESCE(sum(commission_amount), 0) commission, COALESCE(sum(system_fee), 0) system_fee
          FROM transactions t WHERE t.business_id = $1 AND t.status = 'POSTED' AND ${inRangeSql('t.occurred_at', 2, 3)}
           AND ($4::uuid IS NULL OR t.outlet_id = $4)`,
       [businessId, r.from, r.to, outletId],
     );
-    return { count: n(rows[0].cnt), volume: n(rows[0].vol), profit: n(rows[0].fee) };
+    const x = rows[0];
+    const [fee, commission, systemFee] = [n(x.fee), n(x.commission), n(x.system_fee)];
+    return { count: n(x.cnt), volume: n(x.vol), profit: fee + commission - systemFee, fee, commission, systemFee };
   }
 
-  private async series(businessId: string, days: number, outletId: string | null) {
-    const to = isoDate(new Date());
-    const from = addDays(to, -(days - 1));
-    const { rows } = await this.db.query<{ day: string; tx: string; vol: string; cashvol: string }>(
+  /** Angka per hari dalam satu rentang; hari tanpa transaksi tetap muncul bernilai 0. */
+  private async series(businessId: string, { from, to }: DateRange, outletId: string | null) {
+    const { rows } = await this.db.query<{ day: string; tx: string; vol: string; cashvol: string; profit: string }>(
       `SELECT to_char(d, 'YYYY-MM-DD') AS day, count(t.id) tx, COALESCE(sum(t.principal_amount), 0) vol,
+              COALESCE(sum(t.actual_fee + t.commission_amount - t.system_fee), 0) profit,
               COALESCE(sum(t.principal_amount) FILTER (WHERE s.fund_flow = 'ACCOUNT_IN_CASH_OUT'), 0) cashvol
          FROM generate_series($2::date, $3::date, interval '1 day') d
          LEFT JOIN transactions t ON t.business_id = $1 AND t.status = 'POSTED'
@@ -59,7 +62,7 @@ export class OwnerService {
       [businessId, from, to, outletId],
     );
     return rows.map((x) => ({
-      date: shortDay(x.day), dayLabel: dayName(x.day), volume: n(x.vol), txCount: n(x.tx),
+      date: shortDay(x.day), dayLabel: dayName(x.day), volume: n(x.vol), txCount: n(x.tx), profit: n(x.profit),
       // cashVolume = tarik tunai (uang keluar dari laci); digitalVolume = layanan yang diterima tunai (transfer, top up, tagihan).
       cashVolume: n(x.cashvol), digitalVolume: n(x.vol) - n(x.cashvol),
     }));
@@ -111,6 +114,8 @@ export class OwnerService {
     const prev = await this.totals(actor.businessId, previousRange(r), outletId);
     const growth = (a: number, b: number) => (b === 0 ? 0 : Math.round(((a - b) / b) * 1000) / 10);
     const today = isoDate(new Date());
+    // Grafik papan ringkasan mengikuti periode terpilih; rentang yang lebih pendek dari 7 hari dilengkapi ke belakang supaya trennya terlihat.
+    const chart = diffDays(r.from, r.to) < 6 ? { from: addDays(r.to, -6), to: r.to } : r;
 
     const outlets = await this.db.query<{ id: string; code: string; name: string; address: string | null; cash: string; digital: string; tx: string; vol: string; fee: string; cashier: string | null; opened_at: Date | null }>(
       `SELECT o.id, o.code, o.name, o.address,
@@ -131,14 +136,19 @@ export class OwnerService {
           AND ($2::uuid IS NULL OR a.outlet_id = $2) ORDER BY a.current_balance DESC, a.name`,
       [actor.businessId, outletId],
     );
-    const bal = await this.db.query<{ cash: string; digital: string }>(
-      `SELECT COALESCE(sum(current_balance) FILTER (WHERE category IN ('CASH_DRAWER', 'MAIN_CASH', 'SAFE')), 0) cash,
+    const bal = await this.db.query<{ drawer: string; main: string; safe: string; digital: string }>(
+      `SELECT COALESCE(sum(current_balance) FILTER (WHERE category = 'CASH_DRAWER'), 0) drawer,
+              COALESCE(sum(current_balance) FILTER (WHERE category = 'MAIN_CASH'), 0) main,
+              COALESCE(sum(current_balance) FILTER (WHERE category = 'SAFE'), 0) safe,
               COALESCE(sum(current_balance) FILTER (WHERE category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')), 0) digital
          FROM operational_accounts WHERE business_id = $1 AND ($2::uuid IS NULL OR outlet_id = $2)`,
       [actor.businessId, outletId],
     );
+    const b = bal.rows[0];
+    const cashDetail = { drawer: n(b.drawer), main: n(b.main), safe: n(b.safe) };
     return {
       range: r,
+      chart: { ...chart, days: await this.series(actor.businessId, chart, outletId) },
       outlets: outlets.rows.map((o) => ({
         id: o.id, name: o.name, code: o.code, address: o.address ?? '',
         cashBalance: n(o.cash), digitalBalance: n(o.digital),
@@ -147,14 +157,16 @@ export class OwnerService {
         shiftStatus: !o.opened_at ? 'closed' : Date.now() - o.opened_at.getTime() > OVERDUE_HOURS * 3_600_000 ? 'overdue' : 'open',
       })),
       kpis: {
-        cashBalance: n(bal.rows[0].cash), digitalBalance: n(bal.rows[0].digital),
+        cashBalance: cashDetail.drawer + cashDetail.main + cashDetail.safe, digitalBalance: n(b.digital), cashDetail,
         totalTransactions: cur.count, totalVolume: cur.volume, estimatedProfit: cur.profit,
         // Batas kas laci belum bisa diatur Owner; nilai tetap sementara.
         cashLimit: 50_000_000,
         growthTx: growth(cur.count, prev.count), growthProfit: growth(cur.profit, prev.profit),
+        profitDetail: { fee: cur.fee, commission: cur.commission, systemFee: cur.systemFee },
+        previous: { transactions: prev.count, volume: prev.volume, profit: prev.profit },
       },
-      performance7: await this.series(actor.businessId, 7, outletId),
-      performance30: await this.series(actor.businessId, 30, outletId),
+      performance7: await this.series(actor.businessId, { from: addDays(today, -6), to: today }, outletId),
+      performance30: await this.series(actor.businessId, { from: addDays(today, -29), to: today }, outletId),
       accounts: accounts.rows.map((a, i) => ({
         id: a.id, bankName: a.institution_name ?? a.name, accountType: a.name,
         maskedNumber: a.masked ?? '—', fullNumber: a.masked ?? '—',

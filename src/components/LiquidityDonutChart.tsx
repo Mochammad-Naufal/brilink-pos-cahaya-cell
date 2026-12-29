@@ -42,7 +42,7 @@ export const LiquidityDonutChart: React.FC<LiquidityDonutChartProps> = ({
       .filter((a) => a.amount > 0)
       .map((a, i) => ({ id: a.id, label: a.label, category: 'bank' as const, amount: a.amount, color: BANK_COLORS[i % BANK_COLORS.length][0], hoverColor: BANK_COLORS[i % BANK_COLORS.length][1] })),
     ...(cashBalance > 0
-      ? [{ id: 'kas-laci', label: 'Kas Fisik Laci', category: 'cash' as const, amount: cashBalance, color: '#FF6600', hoverColor: '#FF7A1A' }]
+      ? [{ id: 'kas-laci', label: 'Uang Tunai', category: 'cash' as const, amount: cashBalance, color: '#FF6600', hoverColor: '#FF7A1A' }]
       : []),
   ];
   const items: LiquidityItem[] = sources.map((x) => ({
@@ -101,7 +101,7 @@ export const LiquidityDonutChart: React.FC<LiquidityDonutChartProps> = ({
             </span>
           </div>
         </div>
-        <p className="text-[10px] text-slate-400">Rasio persebaran dana di rekening BRI dan kas fisik laci</p>
+        <p className="text-[10px] text-slate-400">Rasio persebaran dana di rekening dan uang tunai (laci, Kas Induk, Brankas)</p>
 
         {/* 2. Macro Summary Split Cards (Bank vs Kas Fisik) */}
         <div className="grid grid-cols-2 gap-2 mt-3">
@@ -124,7 +124,7 @@ export const LiquidityDonutChart: React.FC<LiquidityDonutChartProps> = ({
             <div className="flex items-center justify-between mb-1">
               <span className="text-[10px] font-semibold text-slate-500 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#FF6600] shrink-0"></span>
-                Kas Fisik Laci
+                Uang Tunai
               </span>
               <span className="text-[11px] font-extrabold text-[#FF6600] tabular-nums">
                 {cashPercent}%

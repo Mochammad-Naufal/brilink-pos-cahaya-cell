@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { addDays, longDate, rangeLabel, todayIso } from './utils/dates';
+import { addDays, greeting, longDate, rangeLabel, todayIso } from './utils/dates';
 import { ownerApi, type ReviewDecision } from './owner/ownerApi';
 import { useOwnerData } from './owner/useOwnerData';
 import { ActionSlip } from './owner/ActionSlip';
@@ -17,7 +17,9 @@ import {
 
 // Specialized Components
 import { SearchableDropdown, DropdownOption } from './components/SearchableDropdown';
-import { AasthaKpiCards } from './components/AasthaKpiCards';
+import { SummarySwipe } from './owner/SummarySwipe';
+import { SummaryBoard } from './owner/SummaryBoard';
+import { buildSummary } from './owner/summaryData';
 import { BusinessPerformanceLineChart } from './components/BusinessPerformanceLineChart';
 import { LiquidityDonutChart } from './components/LiquidityDonutChart';
 import { AasthaTransactionsTable } from './components/AasthaTransactionsTable';
@@ -109,9 +111,7 @@ export default function App() {
 
 
   const filteredTransactions = transactions;
-  const kpis = data.overview?.kpis ?? {
-    cashBalance: 0, digitalBalance: 0, totalTransactions: 0, totalVolume: 0, estimatedProfit: 0, cashLimit: 50000000, growthTx: 0, growthProfit: 0,
-  };
+  const summary = useMemo(() => (data.overview ? buildSummary(data.overview) : null), [data.overview]);
 
   const failMessage = (e: unknown) => (e instanceof Error ? e.message : 'Terjadi kesalahan. Coba lagi.');
 
@@ -225,7 +225,7 @@ export default function App() {
               {/* Greeting / Page Title */}
               {activeNav !== 'analytics' && (
                 <h1 className="text-base sm:text-xl lg:text-2xl font-extrabold text-[#001E36] tracking-tight truncate pl-0.5 sm:pl-2">
-                  {activeNav === 'reports' ? 'Laporan Kas' : activeNav === 'cashiers' ? 'Manajemen Kasir' : activeNav === 'transactions' || activeNav === 'finance' ? 'Keuangan' : activeNav === 'settings' ? 'Pengaturan' : `Selamat Pagi, ${firstName}!`}
+                  {activeNav === 'reports' ? 'Laporan Kas' : activeNav === 'cashiers' ? 'Manajemen Kasir' : activeNav === 'transactions' || activeNav === 'finance' ? 'Keuangan' : activeNav === 'settings' ? 'Pengaturan' : `${greeting()}, ${firstName}!`}
                 </h1>
               )}
             </div>
@@ -346,19 +346,17 @@ export default function App() {
                 outlets={outlets}
                 navigationContext={navigationContext}
               />
-            ) : !data.overview ? (
+            ) : !data.overview || !summary ? (
               <p className="text-sm text-slate-500">{loading ? 'Memuat data…' : 'Data belum tersedia.'}</p>
             ) : (
               <>
-                {/* 1. Financial KPI: 4 Kartu Ringkasan (Cash Balance, Digital Balance, Total Transaksi, Estimasi Profit) */}
-                <AasthaKpiCards kpis={kpis} />
-
-                {/* 2. Row 1: Business Performance Line Chart (Full Width) */}
-                <div className="w-full flex flex-col h-[480px]">
-                  <BusinessPerformanceLineChart
-                    data7Days={data.overview?.performance7 ?? []}
-                    data30Days={data.overview?.performance30 ?? []}
-                  />
+                {/* 1. Ringkasan. HP: kartu geser, lalu grafik garis. Tablet dan desktop: satu papan, angka di kiri dan rincian di kanan. */}
+                <div className="space-y-5 md:hidden">
+                  <SummarySwipe items={summary} />
+                  <BusinessPerformanceLineChart data7Days={data.overview.performance7} data30Days={data.overview.performance30} />
+                </div>
+                <div className="hidden md:block">
+                  <SummaryBoard items={summary} chart={data.overview.chart} />
                 </div>
 
                 {/* Row 2: Komposisi Likuiditas, Transaksi Terbaru & Rekening Operasional / Arus Kas (Sejajar Sempurna Atas & Bawah) */}
@@ -368,8 +366,8 @@ export default function App() {
                     {/* Donut Chart (Komposisi Likuiditas) */}
                     <div className="md:col-span-5 flex flex-col">
                       <LiquidityDonutChart
-                        cashBalance={kpis.cashBalance}
-                        digitalBalance={kpis.digitalBalance}
+                        cashBalance={data.overview.kpis.cashBalance}
+                        digitalBalance={data.overview.kpis.digitalBalance}
                         accounts={(data.overview?.accounts ?? []).map((a) => ({
                           id: a.id,
                           label: `${a.bankName} ${a.accountType}`.trim(),

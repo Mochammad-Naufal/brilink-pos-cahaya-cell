@@ -10,6 +10,11 @@ export const addDays = (iso: string, n: number): string => {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
+/** Sapaan sesuai jam Jakarta. */
+export const greeting = (now = new Date()): string => {
+  const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' }).format(now));
+  return h >= 4 && h < 11 ? 'Selamat Pagi' : h >= 11 && h < 15 ? 'Selamat Siang' : h >= 15 && h < 18 ? 'Selamat Sore' : 'Selamat Malam';
+};
 /** "11 Okt 2026" dari YYYY-MM-DD. */
 export const longDate = (iso: string): string => {
   const [y, m, d] = iso.split('-').map(Number);

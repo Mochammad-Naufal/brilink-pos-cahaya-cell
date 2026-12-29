@@ -7,6 +7,8 @@ import type {
 export interface RangeParams { period: string; from?: string; to?: string; outletId?: string }
 export interface Overview {
   range: { from: string; to: string };
+  /** Angka harian untuk papan ringkasan desktop; minimal 7 hari. */
+  chart: { from: string; to: string; days: DailyPerformancePoint[] };
   outlets: Outlet[];
   kpis: FinancialKPIs;
   performance7: DailyPerformancePoint[];

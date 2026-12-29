@@ -1,6 +1,6 @@
 import React, { useState, useId, useEffect } from 'react';
 import { DailyPerformancePoint } from '../types/dashboard';
-import { formatIDR, formatNumber } from '../utils/format';
+import { formatIDR, formatNumber, formatShort } from '../utils/format';
 
 interface BusinessPerformanceLineChartProps {
   data7Days: DailyPerformancePoint[];
@@ -24,6 +24,8 @@ export const BusinessPerformanceLineChart: React.FC<BusinessPerformanceLineChart
   // Total calculations
   const totalVolume = activeData.reduce((acc, d) => acc + d.volume, 0);
   const totalTx = activeData.reduce((acc, d) => acc + d.txCount, 0);
+
+  const isEmpty = totalTx === 0; // tanpa transaksi, garis bantu tidak diberi angka karangan
 
   // Responsive state for mobile viewport
   const [isMobile, setIsMobile] = useState<boolean>(() => {
@@ -240,8 +242,8 @@ export const BusinessPerformanceLineChart: React.FC<BusinessPerformanceLineChart
         </div>
       </div>
 
-      {/* SVG Line Chart - Tampilan Mobile Diperbesar (min-h-[260px]) & SVG ViewBox Responsif */}
-      <div className="flex-1 min-h-[250px] sm:min-h-[280px] lg:min-h-0 w-full flex flex-col justify-end relative select-none mt-2">
+      {/* SVG Line Chart - tinggi mengikuti gambar, tanpa ruang kosong di atasnya */}
+      <div className="flex-1 w-full flex flex-col justify-end relative select-none mt-2">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="w-full h-auto sm:h-full max-h-[380px] overflow-visible"
@@ -282,8 +284,8 @@ export const BusinessPerformanceLineChart: React.FC<BusinessPerformanceLineChart
                   className="fill-slate-500 font-mono font-medium tabular-nums"
                 >
                   {metricMode === 'volume'
-                    ? tickVal === 0 ? '0' : `${Math.round(tickVal / 1000000)}jt`
-                    : tickVal}
+                    ? isEmpty && tickVal > 0 ? '' : formatShort(tickVal)
+                    : isEmpty && tickVal > 0 ? '' : tickVal}
                 </text>
               </g>
             );
