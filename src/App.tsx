@@ -4,7 +4,8 @@ import { ownerApi, type ReviewDecision } from './owner/ownerApi';
 import { useOwnerData } from './owner/useOwnerData';
 import { useRoute } from './nav/history';
 import { ActionSlip } from './owner/ActionSlip';
-import { buildSlip, markSlipSeen, shouldShowSlip } from './owner/slipData';
+import { BellPanel } from './owner/BellPanel';
+import { buildBell, buildSlip, markSlipSeen, shouldShowSlip } from './owner/slipData';
 
 import { AttentionItem, Transaction, OwnerActionItem } from './types/dashboard';
 
@@ -85,7 +86,7 @@ export default function App() {
   // Active Modals
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   // Outlet identity for single-outlet operational scope
-  const currentOutletName = outlets[0]?.name || 'Outlet Utama';
+  const currentOutletName = outlets[0]?.name || 'Cahaya Cell';
 
   // Helper to format short date for custom range display: e.g. "01 Okt - 11 Okt 2026"
   const formattedCustomDateLabel = useMemo(() => {
@@ -143,11 +144,12 @@ export default function App() {
     setActiveNav(page);
   };
 
-  // ── Struk "Perlu keputusan Anda": satu daftar untuk pop-up Dashboard dan lonceng ──
+  // ── Struk "Perlu keputusan Anda": muncul sendiri di Dashboard; lonceng menampilkan hal yang sama sebagai daftar ──
   const slipGroups = useMemo(() => buildSlip(attentionItems, actionItems), [attentionItems, actionItems]);
+  const bellEntries = useMemo(() => buildBell(slipGroups, actionItems), [slipGroups, actionItems]);
   const pendingCount = slipGroups.reduce((a, g) => a + g.entries.length, 0);
   const [slip, setSlip] = useState<'auto' | 'bell' | null>(null);
-  const backToSlip = useRef<'auto' | 'bell' | null>(null); // struk dibuka lagi setelah modal Tinjau selesai
+  const backToSlip = useRef<'auto' | 'bell' | null>(null); // struk atau daftar lonceng dibuka lagi setelah modal Tinjau selesai
   const userId = user?.id ?? '';
 
   // Diperiksa sekali tiap Dashboard dibuka (termasuk saat kembali ke aplikasi), bukan tiap penyegaran data, supaya tidak menyela Owner.
@@ -186,9 +188,11 @@ export default function App() {
   const bellButton = (
     <button
       type="button"
+      data-bell
       onClick={() => setSlip('bell')}
-      className="w-9 h-9 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 transition-colors shadow-2xs relative cursor-pointer"
+      className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors shadow-2xs relative cursor-pointer ${slip === 'bell' ? 'bg-[#001E36] border-[#001E36] text-white' : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'}`}
       aria-haspopup="dialog"
+      aria-expanded={slip === 'bell'}
       aria-label={pendingCount > 0 ? `Perlu keputusan, ${pendingCount} menunggu` : 'Perlu keputusan, tidak ada yang menunggu'}
     >
       <Bell className="w-4 h-4" />
@@ -324,6 +328,7 @@ export default function App() {
                 selectedPeriod={selectedPeriod}
                 outlets={outlets}
                 accounts={accounts}
+                drawerCash={data.overview?.kpis.cashDetail.drawer ?? 0}
                 navigationContext={navigationContext}
                 shifts={data.shifts}
                 mutations={data.mutations}
@@ -399,6 +404,7 @@ export default function App() {
                     <AasthaOperationalWidgets
                       accounts={accounts}
                       outletId={selectedOutletId}
+                      onOpenMutations={() => handleOwnerNavigate('reports', { targetTab: 'mutations' })}
                     />
                   </div>
                 </div>
@@ -421,12 +427,22 @@ export default function App() {
         onClose={closeReview}
       />
 
-      {slip && (
+      {slip === 'bell' && (
+        <BellPanel
+          entries={bellEntries}
+          monitoring={data.attention.monitoringItems}
+          watched={actionItems.filter((a) => a.status === 'investigated')}
+          onPick={pickSlipItem}
+          onPickWatched={(a) => { backToSlip.current = slip; closeSlip(); setReviewingVariance(a); }}
+          onClose={closeSlip}
+        />
+      )}
+
+      {slip === 'auto' && (
         <ActionSlip
           groups={slipGroups}
           monitoring={data.attention.monitoringItems}
           watched={actionItems.filter((a) => a.status === 'investigated')}
-          openedBy={slip}
           onPick={pickSlipItem}
           onPickWatched={(a) => { backToSlip.current = slip; closeSlip(); setReviewingVariance(a); }}
           onClose={closeSlip}

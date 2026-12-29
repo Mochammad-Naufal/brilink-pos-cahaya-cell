@@ -148,7 +148,7 @@ export async function seedBase(db: Db): Promise<BaseIds> {
     db,
     `INSERT INTO outlets (business_id, code, name, updated_at) VALUES ($1, 'UTAMA', $2, now())
      ON CONFLICT (business_id, code) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
-    [business.id, process.env.SEED_OUTLET_NAME ?? 'Cahaya Cell (Outlet Utama)'],
+    [business.id, process.env.SEED_OUTLET_NAME ?? 'Cahaya Cell'],
   );
 
   const passwordHash = await bcrypt.hash(password, 12);

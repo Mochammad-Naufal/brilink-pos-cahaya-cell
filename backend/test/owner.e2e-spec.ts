@@ -100,6 +100,24 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
     expect(empty.body).toEqual([]);
   });
 
+  it('rekening di ringkasan: tiga mutasi terakhir bertanda, tidak terikat periode, dan rekening kosong tidak gagal', async () => {
+    const [bank, empty] = [await newBank(1_000_000), await newBank(0)];
+    const k = await newCashier(5_000_000);
+    await k.open();
+    for (const amount of [100_000, 200_000]) await k.trx({ serviceId: transferId, principalAccountId: bank, principalAmount: amount, feePaymentMethod: 'CASH' }).expect(201);
+    await k.trx({ serviceId: tarikId, principalAccountId: bank, principalAmount: 50_000, feePaymentMethod: 'CASH' }).expect(201);
+    const { accounts } = (await get('overview?period=custom&from=2026-01-01&to=2026-01-02').expect(200)).body;
+    const a = accounts.find((x: { id: string }) => x.id === bank);
+    expect(a.recent).toHaveLength(3); // saldo awal tidak ikut: hanya tiga terbaru
+    expect(a.recent[0].amount).toBeGreaterThan(0);
+    expect(a.recent[1].amount).toBe(-200_000);
+    expect(a.recent[2].amount).toBe(-100_000);
+    expect(a.recent[0].balance).toBe(a.balance);
+    expect(a.recent[1].balance).toBe(a.recent[2].balance - 200_000);
+    expect(a.lastAt).toBe(a.recent[0].at);
+    expect(accounts.find((x: { id: string }) => x.id === empty)).toMatchObject({ balance: 0, lastAt: null, recent: [] });
+  });
+
   it('ringkasan: KPI harian naik tepat sebesar transaksi baru; grafik dan rekening ikut', async () => {
     const before = (await get('overview?period=today').expect(200)).body;
     const c = await newCashier(0);
@@ -140,7 +158,7 @@ describe.skipIf(!url)('Laporan dan pemantauan Owner (e2e)', () => {
     expect(todayPoint.cashVolume - beforePoint.cashVolume).toBe(600_000); // tarik tunai
     expect(todayPoint.digitalVolume - beforePoint.digitalVolume).toBe(100_000);
     const acc = after.accounts.find((a: { id: string }) => a.id === bank);
-    expect(acc).toMatchObject({ balance: 5_510_000, status: 'connected' });
+    expect(acc).toMatchObject({ balance: 5_510_000 });
     // hanya rekening bank/digital; laci kasir dan Kas Induk tidak ikut daftar rekening operasional
     expect(after.accounts.some((a: { id: string }) => a.id === c.drawerId)).toBe(false);
     expect(after.outlets[0].activeCashier).toContain(c.username);

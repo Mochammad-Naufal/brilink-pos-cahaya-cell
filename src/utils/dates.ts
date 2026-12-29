@@ -5,6 +5,8 @@ const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', mo
 
 /** Hari ini dalam bentuk YYYY-MM-DD (Jakarta). */
 export const todayIso = (): string => fmt.format(new Date());
+/** Tanggal Jakarta (YYYY-MM-DD) dari sebuah waktu. */
+export const isoDay = (at: Date): string => fmt.format(at);
 export const addDays = (iso: string, n: number): string => {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);

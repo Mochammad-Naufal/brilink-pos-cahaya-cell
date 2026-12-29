@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { APP_CONFIG, type AppConfig, inactivityMs } from '../config/app-config.js';
 import { DatabaseService } from '../database/database.service.js';
 import {
   ALLOW_PASSWORD_CHANGE,
@@ -77,7 +77,7 @@ export class AuthGuard implements CanActivate {
       !row ||
       row.revoked_at ||
       row.expires_at.getTime() <= now ||
-      now - row.last_activity_at.getTime() > this.config.SESSION_INACTIVITY_SECONDS * 1000 ||
+      now - row.last_activity_at.getTime() > inactivityMs(this.config, row.role) ||
       row.account_status === 'INACTIVE' ||
       row.role !== claims.role
     ) {

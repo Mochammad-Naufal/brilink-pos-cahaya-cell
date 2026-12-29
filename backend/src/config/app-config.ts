@@ -14,8 +14,10 @@ const configSchema = z.object({
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(15 * 60),
   /** Batas mutlak umur sesi (detik). */
   SESSION_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(30 * 24 * 3600),
-  /** Sesi mati bila tidak ada aktivitas selama ini (spesifikasi: 8 jam). */
+  /** Sesi kasir mati bila tidak ada aktivitas selama ini (spesifikasi: 8 jam). */
   SESSION_INACTIVITY_SECONDS: z.coerce.number().int().positive().default(8 * 3600),
+  /** Sama, untuk Owner: 7 hari, karena dibuka dari HP pribadi dan tidak setiap hari. */
+  OWNER_SESSION_INACTIVITY_SECONDS: z.coerce.number().int().positive().default(7 * 24 * 3600),
   /** Jeda penutupan otomatis shift terlewat (menit). 0 = hanya saat halaman dibuka, supaya database gratis bisa tertidur. */
   SHIFT_SWEEP_MINUTES: z.coerce.number().int().min(0).default(5),
   /** Gagal login berturut-turut sebelum akun dikunci sementara. */
@@ -26,6 +28,10 @@ const configSchema = z.object({
 });
 
 export type AppConfig = z.infer<typeof configSchema> & { COOKIE_SECURE: boolean };
+
+/** Batas tidak aktif (milidetik) menurut peran. Dipakai saat refresh dan di setiap permintaan. */
+export const inactivityMs = (config: AppConfig, role: 'OWNER' | 'CASHIER') =>
+  (role === 'OWNER' ? config.OWNER_SESSION_INACTIVITY_SECONDS : config.SESSION_INACTIVITY_SECONDS) * 1000;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = configSchema.safeParse(env);

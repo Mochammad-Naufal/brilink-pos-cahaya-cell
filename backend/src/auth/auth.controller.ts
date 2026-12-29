@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpException, Inject, Post, Req, Res } from '@nestjs/common';
 import type { CookieOptions, Request, Response } from 'express';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { AllowWhenPasswordChangeRequired, Public } from './auth.decorators.js';
@@ -79,7 +79,9 @@ export class AuthController {
     try {
       return this.respond(res, await this.auth.refresh(token, meta(req)));
     } catch (error) {
-      res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+      // Hanya sesi yang benar-benar berakhir yang menghapus tanda login. Gangguan sesaat (mis. database
+      // belum bangun) tidak boleh mengeluarkan orang yang sesinya masih sah.
+      if (error instanceof HttpException && error.getStatus() === 401) res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
       throw error;
     }
   }

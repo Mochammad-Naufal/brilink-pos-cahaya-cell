@@ -1,5 +1,5 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { APP_CONFIG, type AppConfig, inactivityMs } from '../config/app-config.js';
 import { DatabaseService, type Queryable } from '../database/database.service.js';
 import type { Role } from './auth.decorators.js';
 import { authError, invalidCredentials } from './auth.errors.js';
@@ -44,8 +44,11 @@ interface UserRow {
 const USER_COLUMNS = `u.id, u.business_id, u.outlet_id, u.username, u.full_name, u.role, u.password_hash,
   u.must_change_password, u.account_status, u.failed_login_attempts, u.locked_until`;
 
-/** Token yang baru dirotasi masih boleh "terlambat" dipakai sebentar (mis. dua tab bersamaan). */
-const ROTATION_GRACE_SECONDS = 10;
+/**
+ * Token yang baru dirotasi masih diterima sebentar: di HP, jawaban berisi token baru bisa hilang karena halaman
+ * dimuat ulang atau sinyal putus, dan browser hanya punya token lama. Lihat `successorAlive` untuk batasnya.
+ */
+const ROTATION_GRACE_SECONDS = 60;
 
 const toPublicUser = (u: UserRow): PublicUser => ({
   id: u.id,
@@ -121,6 +124,8 @@ export class AuthService {
 
     type Outcome = { ok: AuthResult } | { fail: string };
     const outcome = await this.db.transaction<Outcome>(async (tx) => {
+      // Kunci akunnya dulu, seperti saat login, supaya dua permintaan bersamaan tidak menghasilkan dua sesi aktif.
+      await tx.query('SELECT id FROM users WHERE id = (SELECT user_id FROM user_sessions WHERE refresh_token_hash = $1) FOR UPDATE', [hash]);
       const { rows } = await tx.query<
         UserRow & {
           session_id: string;
@@ -142,7 +147,17 @@ export class AuthService {
       if (!row) return { fail: 'unknown' };
 
       if (row.revoked_at) {
-        if (row.revoke_reason === 'rotated' && (row.revoked_age_seconds ?? 0) > ROTATION_GRACE_SECONDS) {
+        const rotated = row.revoke_reason === 'rotated';
+        const recent = (row.revoked_age_seconds ?? 0) <= ROTATION_GRACE_SECONDS;
+        if (rotated && recent && row.account_status !== 'INACTIVE' && (await this.successorAlive(tx, row.session_id))) {
+          // Sesi penerusnya digantikan, jadi tetap satu sesi aktif per akun.
+          await tx.query(
+            `UPDATE user_sessions SET revoked_at = clock_timestamp(), revoke_reason = 'rotated' WHERE user_id = $1 AND revoked_at IS NULL`,
+            [row.id],
+          );
+          return { ok: (await this.openSession(tx, row, meta)).auth };
+        }
+        if (rotated && !recent) {
           // Token lama dipakai lagi setelah dirotasi: kemungkinan dicuri. Matikan semua sesi akun ini.
           await tx.query(
             `UPDATE user_sessions SET revoked_at = now(), revoke_reason = 'reuse_detected'
@@ -161,7 +176,7 @@ export class AuthService {
           ? 'user_inactive'
           : row.expires_at.getTime() <= now
             ? 'expired'
-            : idleMs > this.config.SESSION_INACTIVITY_SECONDS * 1000
+            : idleMs > inactivityMs(this.config, row.role)
               ? 'inactivity_timeout'
               : null;
       if (dead) {
@@ -173,7 +188,7 @@ export class AuthService {
       }
 
       await tx.query(
-        `UPDATE user_sessions SET revoked_at = now(), revoke_reason = 'rotated' WHERE id = $1`,
+        `UPDATE user_sessions SET revoked_at = clock_timestamp(), revoke_reason = 'rotated' WHERE id = $1`,
         [row.session_id],
       );
       const result = await this.openSession(tx, row, meta);
@@ -242,6 +257,12 @@ export class AuthService {
           WHERE user_id = $1 AND revoked_at IS NULL AND id <> $2`,
         [userId, sessionId],
       );
+      // Token lama yang masih dalam masa toleransi ikut hangus.
+      await tx.query(
+        `UPDATE user_sessions SET revoke_reason = 'password_changed'
+          WHERE user_id = $1 AND revoke_reason = 'rotated' AND revoked_at > now() - make_interval(secs => $2)`,
+        [userId, ROTATION_GRACE_SECONDS],
+      );
       await this.audit(tx, user, 'auth.password_changed', {}, meta);
       return toPublicUser(updated.rows[0]);
     });
@@ -249,11 +270,26 @@ export class AuthService {
 
   // ───────────── Internal ─────────────
 
+  /**
+   * Token lama hanya boleh dipakai bila rantai sesinya masih hidup: ada penerus yang aktif, dan tidak satu pun
+   * penerus yang diakhiri karena logout, login di perangkat lain, ganti atau reset password. Urutan waktunya
+   * memakai clock_timestamp(), karena now() adalah waktu mulai transaksi dan bisa terbalik saat antre kunci.
+   */
+  private async successorAlive(tx: Queryable, sessionId: string): Promise<boolean> {
+    const { rows } = await tx.query<{ alive: boolean | null }>(
+      `SELECT bool_or(n.revoked_at IS NULL) AND bool_and(n.revoked_at IS NULL OR n.revoke_reason = 'rotated') alive
+         FROM user_sessions s JOIN user_sessions n ON n.user_id = s.user_id AND n.id <> s.id AND n.created_at >= s.revoked_at
+        WHERE s.id = $1`,
+      [sessionId],
+    );
+    return rows[0]?.alive === true;
+  }
+
   private async openSession(tx: Queryable, user: UserRow, meta: ClientMeta) {
     const refreshToken = this.tokens.newRefreshToken();
     const { rows } = await tx.query<{ id: string }>(
-      `INSERT INTO user_sessions (user_id, refresh_token_hash, ip_address, user_agent, expires_at)
-       VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
+      `INSERT INTO user_sessions (user_id, refresh_token_hash, ip_address, user_agent, expires_at, created_at)
+       VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), clock_timestamp())
        RETURNING id`,
       [
         user.id,

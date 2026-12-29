@@ -210,7 +210,7 @@ export const BusinessPerformanceLineChart: React.FC<BusinessPerformanceLineChart
                   : 'text-slate-500 hover:text-[#001E36]'
               }`}
             >
-              Frekuensi (Tx)
+              Transaksi
             </button>
           </div>
 

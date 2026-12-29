@@ -29,8 +29,12 @@ export class ApiError extends Error {
 }
 
 const BASE = '/api/v1';
+/** Dikirim setiap kali sesuatu berhasil disimpan ke server; isian yang tadi diketik tidak lagi dianggap belum disimpan. */
+export const SAVED_EVENT = 'brilink:tersimpan';
 let accessToken: string | null = null;
-let refreshing: Promise<SessionResponse | null> | null = null;
+/** 'lost' = sesi benar-benar berakhir. 'offline' = server belum bisa dihubungi; sesinya mungkin masih sah. */
+export type RefreshResult = SessionResponse | 'lost' | 'offline';
+let refreshing: Promise<RefreshResult> | null = null;
 let onSessionLost: (() => void) | null = null;
 
 export const setSessionLostHandler = (fn: (() => void) | null) => {
@@ -58,19 +62,20 @@ const post = (path: string, body?: unknown, token?: string | null) =>
   });
 
 /** Tukar cookie refresh dengan access token baru. Panggilan bersamaan berbagi satu permintaan. */
-export function refreshSession(): Promise<SessionResponse | null> {
+export function refreshSession(): Promise<RefreshResult> {
   refreshing ??= (async () => {
     try {
       const res = await post('/auth/refresh');
-      if (!res.ok) {
+      if (res.status === 401) {
         accessToken = null;
-        return null;
+        return 'lost';
       }
+      if (!res.ok) return 'offline'; // server sedang diperbarui atau database belum bangun
       const data = (await res.json()) as SessionResponse;
       accessToken = data.accessToken;
       return data;
     } catch {
-      return null; // gagal jaringan: jangan dianggap sesi habis di sini
+      return 'offline';
     } finally {
       refreshing = null;
     }
@@ -124,12 +129,14 @@ export async function apiFetch(
   let res = await run(accessToken);
   if (res.status === 401) {
     const renewed = await refreshSession();
-    if (!renewed) {
+    if (renewed === 'offline') throw new Error('Server belum bisa dihubungi. Coba lagi sebentar.');
+    if (renewed === 'lost') {
       onSessionLost?.();
       return res;
     }
     res = await run(accessToken);
   }
+  if (res.ok && opts.method && opts.method !== 'GET') window.dispatchEvent(new Event(SAVED_EVENT));
   return res;
 }
 

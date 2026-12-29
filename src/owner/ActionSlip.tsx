@@ -1,13 +1,13 @@
 import { BackLayer } from '../nav/BackLayer.tsx';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useDialogFocus } from '../nav/dialogFocus.ts';
+import { useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
 import type { AttentionItem, OwnerActionItem, OwnerMonitoringItem } from '../types/dashboard.ts';
 import { formatIDR } from '../utils/format.ts';
-import type { SlipEntry, SlipGroup } from './slipData.ts';
+import { splitMonitoring, type SlipEntry, type SlipGroup } from './slipData.ts';
 
 const today = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-const FOCUSABLE = 'button:not([disabled])';
 
 const btn = 'flex h-11 min-w-20 shrink-0 cursor-pointer items-center justify-center rounded-[10px] px-4 text-sm transition-colors focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#FF6600]';
 const btnFirst = `${btn} bg-[#FF6600] font-extrabold text-[#001E36] hover:bg-[#FF7A1F]`;
@@ -15,8 +15,8 @@ const btnRest = `${btn} bg-[#E1EDF8] font-bold text-[#004380] hover:bg-[#CFE2F4]
 const lineBtn = 'flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 text-left focus-visible:outline-3 focus-visible:-outline-offset-2 focus-visible:outline-[#FF6600]';
 
 /** Satu baris "dipantau": angka di kanan, rinciannya terbuka saat ditekan. */
-function WatchRow({ label, count, children }: { label: string; count: number; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+function WatchRow({ label, count, startOpen = false, children }: { label: string; count: number; startOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(startOpen);
   return (
     <div>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={`${lineBtn} text-[13px] text-slate-600 hover:text-[#001E36]`}>
@@ -32,41 +32,52 @@ const Detail = ({ left, right }: { left: string; right: string }) => (
   <li className="flex items-baseline justify-between gap-3 py-1"><span className="min-w-0 break-words">{left}</span><span className="shrink-0 tabular-nums text-[#001E36]">{right}</span></li>
 );
 
+/** Hal yang dipantau saja, tanpa perlu keputusan. Dipakai struk dan daftar lonceng. */
+export function WatchList({ monitoring, watched, startOpen, onPickWatched }: { monitoring: OwnerMonitoringItem[]; watched: OwnerActionItem[]; startOpen?: boolean; onPickWatched: (item: OwnerActionItem) => void }) {
+  const { shifts, fees } = splitMonitoring(monitoring);
+  return (
+    <>
+      {watched.length > 0 && (
+        <WatchRow label="Selisih sudah ditinjau" count={watched.length} startOpen={startOpen}>
+          {watched.map((w) => (
+            <li key={w.id}>
+              <button type="button" onClick={() => onPickWatched(w)} className={`${lineBtn} hover:text-[#00529C]`}>
+                <span className="min-w-0 truncate">{w.cashierName}, {w.submittedAt.replace(' WIB', '')}</span>
+                <span className="flex shrink-0 items-center gap-1 text-[#00529C]">Buka<ChevronRight aria-hidden="true" className="h-4 w-4" /></span>
+              </button>
+            </li>
+          ))}
+        </WatchRow>
+      )}
+      {shifts.length > 0 && (
+        <WatchRow label="Shift aktif" count={shifts.length} startOpen={startOpen}>
+          {shifts.map((s) => <Detail key={s.id} left={`${s.cashierName}, ${s.timestamp.replace(' WIB', '').toLowerCase()}`} right={`Laci ${formatIDR(s.amount ?? 0)}`} />)}
+        </WatchRow>
+      )}
+      {fees.length > 0 && (
+        <WatchRow label="Fee khusus hari ini" count={fees.length} startOpen={startOpen}>
+          {fees.map((f) => <Detail key={f.id} left={`${f.serviceName}, ${f.cashierName}`} right={`${formatIDR(f.customFee)} dari ${formatIDR(f.defaultFee)}`} />)}
+        </WatchRow>
+      )}
+    </>
+  );
+}
+
 interface Props {
   groups: SlipGroup[];
   monitoring: OwnerMonitoringItem[];
   /** Selisih yang sudah ditinjau Owner tetapi masih dipantau. */
   watched: OwnerActionItem[];
-  /** 'auto' = muncul sendiri di Dashboard; 'bell' = dibuka dari lonceng. */
-  openedBy: 'auto' | 'bell';
   onPick: (item: AttentionItem) => void;
   onPickWatched: (item: OwnerActionItem) => void;
   onClose: () => void;
 }
 
-/** Struk "Perlu keputusan Anda": satu daftar untuk pop-up Dashboard dan lonceng. Menutupnya tidak mengubah data apa pun. */
-export function ActionSlip({ groups, monitoring, watched, openedBy, onPick, onPickWatched, onClose }: Props) {
-  const ref = useRef<HTMLDivElement>(null);
+/** Struk "Perlu keputusan Anda" yang muncul sendiri di Dashboard. Menutupnya tidak mengubah data apa pun. */
+export function ActionSlip({ groups, monitoring, watched, onPick, onPickWatched, onClose }: Props) {
+  const { ref, onKeyDown } = useDialogFocus(onClose);
   const [openKind, setOpenKind] = useState<string | null>(null);
   const total = groups.reduce((a, g) => a + g.entries.length, 0);
-  const shifts = monitoring.filter((m) => m.type === 'shift_status');
-  const fees = monitoring.flatMap((m) => m.specialFeeList ?? []);
-
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
-    return () => before?.focus?.();
-  }, []);
-
-  // Tab berputar di dalam struk, Esc menutup.
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') { onClose(); return; }
-    if (e.key !== 'Tab' || !ref.current) return;
-    const all = ref.current.querySelectorAll<HTMLElement>(FOCUSABLE);
-    const first = all[0], last = all[all.length - 1];
-    if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { e.preventDefault(); last?.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-  };
 
   const child = (e: SlipEntry) => (
     <li key={e.item.id}>
@@ -122,38 +133,15 @@ export function ActionSlip({ groups, monitoring, watched, openedBy, onPick, onPi
                 </ul>
               )}
 
-              {(shifts.length > 0 || fees.length > 0 || watched.length > 0 || total > 0) && <div className="border-t-2 border-dashed border-[#B9C6D3]" />}
+              {(monitoring.length > 0 || watched.length > 0 || total > 0) && <div className="border-t-2 border-dashed border-[#B9C6D3]" />}
               {total > 0 && <div className="flex items-baseline justify-between pt-3"><span className="text-[15px] font-bold">Total menunggu</span><span className="text-[26px] font-extrabold leading-none tabular-nums">{total}</span></div>}
-              <div className="py-1">
-                {watched.length > 0 && (
-                  <WatchRow label="Selisih sudah ditinjau" count={watched.length}>
-                    {watched.map((w) => (
-                      <li key={w.id}>
-                        <button type="button" onClick={() => onPickWatched(w)} className={`${lineBtn} hover:text-[#00529C]`}>
-                          <span className="min-w-0 truncate">{w.cashierName}, {w.submittedAt.replace(' WIB', '')}</span>
-                          <span className="flex shrink-0 items-center gap-1 text-[#00529C]">Buka<ChevronRight aria-hidden="true" className="h-4 w-4" /></span>
-                        </button>
-                      </li>
-                    ))}
-                  </WatchRow>
-                )}
-                {shifts.length > 0 && (
-                  <WatchRow label="Shift aktif" count={shifts.length}>
-                    {shifts.map((s) => <Detail key={s.id} left={`${s.cashierName}, ${s.timestamp.replace(' WIB', '').toLowerCase()}`} right={`Laci ${formatIDR(s.amount ?? 0)}`} />)}
-                  </WatchRow>
-                )}
-                {fees.length > 0 && (
-                  <WatchRow label="Fee khusus hari ini" count={fees.length}>
-                    {fees.map((f) => <Detail key={f.id} left={`${f.serviceName}, ${f.cashierName}`} right={`${formatIDR(f.customFee)} dari ${formatIDR(f.defaultFee)}`} />)}
-                  </WatchRow>
-                )}
-              </div>
+              <div className="py-1"><WatchList monitoring={monitoring} watched={watched} onPickWatched={onPickWatched} /></div>
             </div>
           </div>
           <div aria-hidden="true" className="slip-edge -mt-px shrink-0" />
         </div>
         <button type="button" onClick={onClose} className="h-[52px] w-full shrink-0 cursor-pointer rounded-[10px] border-[1.5px] border-[#B9CADB] bg-[#001E36]/60 text-[15px] font-bold text-white transition-colors hover:bg-[#001E36] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#FF6600]">
-          {openedBy === 'auto' && total > 0 ? 'Nanti saja' : 'Tutup'}
+          {total > 0 ? 'Nanti saja' : 'Tutup'}
         </button>
       </div>
     </div>,

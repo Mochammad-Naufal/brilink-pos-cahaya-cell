@@ -239,12 +239,16 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
 
 
 
+  const accountOf = (tx: Transaction) => accounts.find((a) => a.id === tx.operationalAccountId);
+  /** Nama rekening agen, dengan nomornya bila Owner mengisinya. */
+  const accountLabel = (tx: Transaction) => [accountOf(tx)?.accountType ?? tx.operationalAccountName ?? 'tanpa rekening', accountOf(tx)?.number].filter(Boolean).join(' ');
+
   const accountOptions: DropdownOption[] = useMemo(() => [
     { id: 'all', label: 'Semua Rekening Operasional' },
     ...accounts.map(a => ({
       id: a.id,
       label: a.accountType,
-      sublabel: a.maskedNumber,
+      sublabel: a.number ?? undefined,
       badge: a.bankName
     }))
   ], [accounts]);
@@ -723,7 +727,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <span className="text-xs font-semibold text-slate-500 ml-1.5 font-normal">transaksi</span>
             </div>
             <div className="text-xs text-slate-400 mt-1 font-medium">
-              Frekuensi transaksi tercatat pada periode ini
+              Jumlah transaksi pada periode ini
             </div>
           </div>
         </div>
@@ -1132,7 +1136,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                                 </button>
                               </div>
                               <div className="text-[10.5px] text-slate-400 font-mono mt-0.5">
-                                Agen: {accounts.find((a) => a.id === tx.operationalAccountId)?.fullNumber || '0206-01-002841-8492'}
+                                Agen: {accountLabel(tx)}
                               </div>
                             </td>
 
@@ -1415,25 +1419,15 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                   <div>
                     <span className="text-slate-400 text-[11px]">Nama Rekening Operasional:</span>
                     <div className="font-bold text-slate-900 text-sm mt-0.5">
-                      {activeDrawerTx.operationalAccountName || 'Kas Utama BRILink Gerai 01'}
+                      {activeDrawerTx.operationalAccountName || 'Tidak memakai rekening'}
                     </div>
                   </div>
-                  <div>
-                    <span className="text-slate-400 text-[11px]">Nomor Rekening Agen (Tanpa Sensor):</span>
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <span className="font-mono font-bold text-[#00529C] bg-blue-50/70 px-2 py-0.5 rounded border border-blue-200/60 text-xs tabular-nums select-all">
-                        {accounts.find(a => a.id === activeDrawerTx.operationalAccountId)?.fullNumber || '0206-01-002841-8492'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(accounts.find(a => a.id === activeDrawerTx.operationalAccountId)?.fullNumber || '0206-01-002841-8492', 'modal-agent')}
-                        className="p-1 text-slate-400 hover:text-[#00529C] hover:bg-slate-100 rounded transition-colors cursor-pointer"
-                        title="Salin nomor rekening agen"
-                      >
-                        {copiedId === 'modal-agent' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                      </button>
+                  {accountOf(activeDrawerTx)?.number && (
+                    <div>
+                      <span className="text-slate-400 text-[11px]">Nomor Rekening Agen:</span>
+                      <div className="mt-0.5 font-mono font-bold text-[#00529C] text-xs tabular-nums">{accountOf(activeDrawerTx)!.number}</div>
                     </div>
-                  </div>
+                  )}
                   <div className="text-[11px] text-slate-500 pt-0.5">
                     Kasir: <strong className="text-slate-700">{activeDrawerTx.cashierName}</strong> ({activeDrawerTx.outletName})
                   </div>

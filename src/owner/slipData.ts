@@ -1,6 +1,6 @@
-import type { AttentionItem, OwnerActionItem } from '../types/dashboard.ts';
+import type { AttentionItem, OwnerActionItem, OwnerMonitoringItem } from '../types/dashboard.ts';
 import { formatIDR } from '../utils/format.ts';
-import { todayIso } from '../utils/dates.ts';
+import { addDays, isoDay, longDate, todayIso } from '../utils/dates.ts';
 
 /** Jenis hal yang menunggu keputusan Owner. Urutannya = urutan tampil di struk. */
 const KINDS = ['variance', 'recount', 'password_reset', 'cashier_objection', 'open_shift', 'forgot'] as const;
@@ -53,6 +53,33 @@ export function buildSlip(items: AttentionItem[], actions: OwnerActionItem[]): S
     const own = entries.filter((e) => e.kind === kind).sort((a, b) => a.item.occurredAt.localeCompare(b.item.occurredAt));
     if (own.length === 0) return [];
     return [{ kind, entries: own, title: own.length === 1 ? own[0].title : `${LABEL[kind].many}, ${own.length} ${LABEL[kind].unit}` }];
+  });
+}
+
+export const splitMonitoring = (items: OwnerMonitoringItem[]) => ({
+  shifts: items.filter((m) => m.type === 'shift_status'),
+  fees: items.flatMap((m) => m.specialFeeList ?? []),
+});
+
+/** Satu baris di daftar lonceng. `money` = menyangkut selisih uang, disorot oranye. */
+export interface BellEntry { item: AttentionItem; title: string; by: string; day: string; time: string | null; money: boolean }
+
+const clock = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const BY: Partial<Record<SlipKind, string>> = { cashier_objection: ', atas selisihnya', recount: ', perlu dicek' };
+
+/** Isi daftar lonceng: semua hal yang menunggu keputusan, yang terbaru di atas. */
+export function buildBell(groups: SlipGroup[], actions: OwnerActionItem[]): BellEntry[] {
+  const today = todayIso(), yesterday = addDays(today, -1);
+  return groups.flatMap((g) => g.entries).sort((a, b) => b.item.occurredAt.localeCompare(a.item.occurredAt)).map((e) => {
+    const at = new Date(e.item.occurredAt), day = isoDay(at);
+    const recent = day === today ? 'Hari ini' : day === yesterday ? 'Kemarin' : null;
+    const phase = actions.find((a) => `att-${a.id}` === e.item.id)?.phase;
+    return {
+      item: e.item, money: e.kind === 'variance' || e.kind === 'recount',
+      title: e.title,
+      by: `${e.name}${e.kind === 'variance' ? `, saat ${phase === 'OPENING' ? 'buka' : 'tutup'} shift` : BY[e.kind] ?? ''}`,
+      day: recent ?? longDate(day).slice(0, day.slice(0, 4) === today.slice(0, 4) ? 6 : undefined), time: recent ? clock.format(at) : null,
+    };
   });
 }
 

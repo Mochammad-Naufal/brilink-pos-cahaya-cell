@@ -46,8 +46,13 @@ interface CashReportViewProps {
   /** Owner menandai selisih shift ditinjau/selesai (penanda saja, pembukuan tidak berubah). */
   onReviewShift: (shiftId: string, decision: ReviewDecision, phase?: 'OPENING' | 'CLOSING') => Promise<boolean>;
   isLoading?: boolean;
+  /** Uang di laci semua kasir saat ini, bagian dari total uang tunai. */
+  drawerCash: number;
   navigationContext?: Record<string, string | number | boolean> | null;
 }
+
+/** Selisih dengan arahnya: uang kurang dan uang lebih sama-sama selisih, bukan "seimbang". */
+const varianceText = (v: number): string => (v === 0 ? 'Rp 0' : `${v < 0 ? 'Kurang' : 'Lebih'} ${formatIDR(Math.abs(v))}`);
 
 export const CashReportView: React.FC<CashReportViewProps> = ({
   selectedOutletId,
@@ -59,6 +64,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
   onReviewShift,
   isLoading = false,
   navigationContext = null,
+  drawerCash,
 }) => {
   // Sub-filter internal halaman (HANYA Rekening, Status Audit, & Pencarian - Tanpa Filter Outlet Kedua sesuai Aturan 15)
   const [selectedAccountId, setSelectedAccountId] = useState<string>('all');
@@ -84,6 +90,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
     if (!navigationContext) return;
     if (navigationContext.targetTab) {
       setActiveTab(navigationContext.targetTab as any);
+      if (navigationContext.targetTab === 'mutations') scrollToShifts();
     } else if (navigationContext.tab) {
       setActiveTab(navigationContext.tab as any);
     }
@@ -302,7 +309,6 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
 
       const allClosed = allShifts.filter((s) => s.status === 'closed');
       const totalVariance = allClosed.reduce((acc, s) => acc + (s.variance || 0), 0);
-      const totalActualCash = totalSystemCash + totalVariance;
 
       const totalCashIn = allShifts.reduce((acc, s) => acc + s.cashIn, 0);
       const totalCashOut = allShifts.reduce((acc, s) => acc + s.cashOut, 0);
@@ -315,9 +321,8 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
 
       return {
         systemCash: totalSystemCash,
-        actualCash: totalActualCash,
         variance: totalVariance,
-        hasDiscrepancy: totalVariance !== 0,
+        hasDiscrepancy: closedDiscrepancyCount > 0,
         digitalBalance: totalDigitalBalance,
         startingCash: totalStartingCash,
         endingCash: totalSystemCash,
@@ -342,7 +347,6 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
 
     const closedShifts = outletShifts.filter((s) => s.status === 'closed');
     const variance = closedShifts.reduce((acc, s) => acc + (s.variance || 0), 0);
-    const actualCash = systemCash + variance;
 
     const closedBalancedCount = closedShifts.filter((s) => s.variance === 0).length;
     const closedDiscrepancyCount = closedShifts.filter((s) => (s.variance || 0) !== 0).length;
@@ -351,14 +355,13 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
 
     return {
       systemCash,
-      actualCash,
       variance,
-      hasDiscrepancy: variance !== 0,
+      hasDiscrepancy: closedDiscrepancyCount > 0,
       digitalBalance: currentOutlet.digitalBalance,
-      startingCash: totalStarting > 0 ? totalStarting : systemCash * 0.8,
+      startingCash: totalStarting,
       endingCash: systemCash,
-      cashIn: totalCashIn > 0 ? totalCashIn : currentOutlet.todayVolume * 0.55,
-      cashOut: totalCashOut > 0 ? totalCashOut : currentOutlet.todayVolume * 0.45,
+      cashIn: totalCashIn,
+      cashOut: totalCashOut,
       netCashflow: totalCashIn - totalCashOut,
       closedBalancedCount,
       closedDiscrepancyCount,
@@ -380,7 +383,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
       return {
         ...outlet,
         variance: outletVariance,
-        hasDiscrepancy: outletVariance !== 0,
+        hasDiscrepancy: closedShifts.some((s) => (s.variance || 0) !== 0),
         hasOverdue,
         hasOpen,
         shiftCount: outletShifts.length,
@@ -402,7 +405,6 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
       const totalVariance = closedShifts.reduce((acc, s) => acc + (s.variance || 0), 0);
       const openingBalance = outletShifts.reduce((acc, s) => acc + s.startingCash, 0);
       const systemCash = outlet.cashBalance;
-      const actualCash = outlet.cashBalance + totalVariance;
 
       const activeCashier = outletShifts.find((s) => s.status === 'open')?.cashierName 
         || outletShifts[0]?.cashierName 
@@ -421,9 +423,8 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
         totalCashOut,
         openingBalance,
         systemCash,
-        actualCash,
         variance: totalVariance,
-        hasDiscrepancy: totalVariance !== 0,
+        hasDiscrepancy: closedShifts.some((s) => (s.variance || 0) !== 0),
         activeCashier,
         currentShiftName,
       };
@@ -434,15 +435,15 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
     return globalOutletSummary.reduce(
       (acc, item) => ({
         systemCash: acc.systemCash + item.systemCash,
-        actualCash: acc.actualCash + item.actualCash,
         cashIn: acc.cashIn + item.totalCashIn,
         cashOut: acc.cashOut + item.totalCashOut,
         variance: acc.variance + item.variance,
+        hasDiscrepancy: acc.hasDiscrepancy || item.hasDiscrepancy,
         totalShifts: acc.totalShifts + item.totalShifts,
         openShifts: acc.openShifts + item.openCount,
         overdueShifts: acc.overdueShifts + item.overdueCount,
       }),
-      { systemCash: 0, actualCash: 0, cashIn: 0, cashOut: 0, variance: 0, totalShifts: 0, openShifts: 0, overdueShifts: 0 }
+      { systemCash: 0, cashIn: 0, cashOut: 0, variance: 0, hasDiscrepancy: false, totalShifts: 0, openShifts: 0, overdueShifts: 0 }
     );
   }, [globalOutletSummary]);
 
@@ -853,7 +854,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
       {/* 3. BENTO GRID MODULAR AREA (Hierarki Asimetris dengan Bentuk Squircle) */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
         
-        {/* MODUL BENTO 1 (DOMINAN 6-KOLOM): Kas Fisik Laci & Audit Rekonsiliasi */}
+        {/* MODUL BENTO 1 (DOMINAN 6-KOLOM): Total uang tunai dan selisih laci */}
         <div className="md:col-span-12 lg:col-span-6 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-sm transition-all p-5 flex flex-col justify-between">
           <div>
             {/* Header Konsisten: [Ikon + Judul/Subjudul di kiri, Status Badge di kanan] */}
@@ -863,46 +864,46 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                   <Wallet className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-sm font-extrabold text-[#001E36] truncate">
-                    {isAllOutlets ? 'Total Kas Fisik Seluruh Laci Gerai' : 'Kas Fisik Laci Kasir'}
+                  <h3 className="text-sm font-extrabold text-[#001E36]">
+                    Total Uang Tunai
                   </h3>
                 </div>
               </div>
 
               {auditSummary.hasDiscrepancy ? (
                 <span className="text-[11px] font-extrabold text-rose-700 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-md shadow-2xs shrink-0">
-                  Ada Selisih Kas
+                  Ada Selisih
                 </span>
               ) : (
                 <span className="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md shadow-2xs shrink-0">
-                  Semua Laci Seimbang
+                  Laci Seimbang
                 </span>
               )}
             </div>
 
-            {/* Dua Pod Berdampingan (Sistem POS vs Fisik Terverifikasi) dengan rounded-xl dan border bersih */}
+            {/* Saldo laci sudah mengikuti hitungan fisik begitu shift ditutup, jadi selisihnya tidak boleh ditambahkan lagi di sini. */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
               <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3.5">
                 <span className="text-[10px] text-slate-500 font-extrabold uppercase tracking-wider block">
-                  Tercatat Sistem POS
+                  Semua Uang Tunai
                 </span>
                 <span className="text-xl font-extrabold text-[#001E36] tabular-nums block mt-1 tracking-tight">
                   {formatIDR(auditSummary.systemCash)}
                 </span>
                 <span className="text-[10px] text-slate-400 mt-0.5 block">
-                  Data otomatis transaksi kasir
+                  Laci kasir, Kas Induk, dan Brankas
                 </span>
               </div>
 
               <div className="bg-blue-50/40 border border-blue-200/80 rounded-xl p-3.5">
                 <span className="text-[10px] text-[#00529C] font-extrabold uppercase tracking-wider block">
-                  Fisik Terverifikasi (Shift Ditutup)
+                  Di Laci Kasir
                 </span>
                 <span className="text-xl font-extrabold text-[#00529C] tabular-nums block mt-1 tracking-tight">
-                  {formatIDR(auditSummary.actualCash)}
+                  {formatIDR(drawerCash)}
                 </span>
                 <span className="text-[10px] text-slate-500 mt-0.5 block">
-                  Hasil hitung serah terima kas
+                  Mengikuti hitungan fisik saat shift ditutup
                 </span>
               </div>
             </div>
@@ -910,18 +911,16 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
 
           {/* Footer: Hapus kapsul merah kedua, gunakan teks angka tebal tanpa kotak kapsul pembungkus */}
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-            <span className="text-slate-500 font-medium">Akumulasi Selisih Laci:</span>
-            <div className="flex items-center gap-2">
+            <span className="text-slate-500 font-medium">Selisih laci pada periode ini:</span>
+            <div className="flex flex-wrap items-center justify-end gap-x-2 text-right">
               <span className={`text-sm font-extrabold tabular-nums whitespace-nowrap ${
-                auditSummary.variance < 0 ? 'text-rose-600' : 'text-emerald-600'
+                auditSummary.variance < 0 ? 'text-rose-600' : auditSummary.variance > 0 ? 'text-amber-700' : auditSummary.hasDiscrepancy ? 'text-[#001E36]' : 'text-emerald-600'
               }`}>
-                {auditSummary.variance < 0
-                  ? `- ${formatIDR(Math.abs(auditSummary.variance))}`
-                  : 'Rp 0 (Seimbang)'}
+                {varianceText(auditSummary.variance)}
               </span>
-              {auditSummary.variance < 0 && (
-                <span className="text-[11px] text-slate-500 font-medium hidden sm:inline">
-                  (1 Gerai Perlu Investigasi)
+              {auditSummary.hasDiscrepancy && (
+                <span className="text-[11px] text-slate-500 font-medium">
+                  dari {auditSummary.closedDiscrepancyCount} shift
                 </span>
               )}
             </div>
@@ -993,8 +992,8 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                   </h3>
                 </div>
               </div>
-              <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md shrink-0 shadow-2xs whitespace-nowrap">
-                Net Positif
+              <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border shrink-0 shadow-2xs whitespace-nowrap ${auditSummary.netCashflow < 0 ? 'text-rose-700 bg-rose-50 border-rose-200/80' : 'text-emerald-700 bg-emerald-50 border-emerald-200/80'}`}>
+                {auditSummary.netCashflow < 0 ? 'Lebih Banyak Keluar' : auditSummary.netCashflow > 0 ? 'Lebih Banyak Masuk' : 'Impas'}
               </span>
             </div>
 
@@ -1048,7 +1047,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
             <span className="text-slate-500 font-medium">Net Arus Kas:</span>
             <span className="font-extrabold text-[#001E36] tabular-nums text-sm whitespace-nowrap">
-              +{formatIDR(auditSummary.netCashflow)}
+              {auditSummary.netCashflow < 0 ? '-' : auditSummary.netCashflow > 0 ? '+' : ''}{formatIDR(Math.abs(auditSummary.netCashflow))}
             </span>
           </div>
         </div>
@@ -1061,10 +1060,10 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
             <div>
               <h3 className="text-sm font-extrabold text-[#001E36] flex items-center gap-2">
                 <Store className="w-4 h-4 text-[#00529C]" />
-                <span>Pantauan Kas Laci &amp; Shift Kasir per Gerai</span>
+                <span>Pantauan Uang Tunai &amp; Shift Kasir per Gerai</span>
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Pantau jumlah uang di laci kasir, kasir yang sedang bertugas, dan kecocokan saldo kas di seluruh gerai.
+                Pantau jumlah uang tunai, kasir yang sedang bertugas, dan kecocokan saldo kas di seluruh gerai.
               </p>
             </div>
             <span className="text-[11px] font-bold text-slate-500 bg-slate-100 border border-slate-200/80 px-2.5 py-1 rounded-md whitespace-nowrap">
@@ -1078,7 +1077,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                 <tr>
                   <th className="py-3 px-5 text-left font-extrabold text-slate-600">Nama Gerai &amp; Kode</th>
                   <th className="py-3 px-5 text-left font-extrabold text-slate-600">Kasir Bertugas Saat Ini</th>
-                  <th className="py-3 px-5 text-right font-extrabold text-slate-600">Kas Fisik Laci (Sistem)</th>
+                  <th className="py-3 px-5 text-right font-extrabold text-slate-600">Total Uang Tunai</th>
                   <th className="py-3 px-5 text-left font-extrabold text-slate-600">Status Shift Berjalan</th>
                   <th className="py-3 px-5 text-left font-extrabold text-slate-600">Status Audit Kas</th>
                   <th className="py-3 px-5 text-right font-extrabold text-slate-600">Tindakan</th>
@@ -1109,7 +1108,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                         </div>
                       </td>
 
-                      {/* Kas Fisik Laci */}
+                      {/* Total uang tunai: laci, Kas Induk, Brankas */}
                       <td className="py-3.5 px-5 text-right">
                         <div className="font-extrabold text-[#001E36] tabular-nums text-sm whitespace-nowrap">
                           {formatIDR(outlet.cashBalance)}
@@ -1144,7 +1143,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                         {outlet.hasDiscrepancy ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap text-rose-700 bg-rose-50 border border-rose-200/80">
                             <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                            <span>{formatIDR(outlet.variance)}</span>
+                            <span>{varianceText(outlet.variance)}</span>
                           </span>
                         ) : outlet.hasOverdue || outlet.hasOpen ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap text-amber-800 bg-amber-50 border border-amber-200/80">
@@ -1506,14 +1505,14 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
 
               <div className="bento-pod rounded-xl p-3 sm:p-3.5 bg-white/80 border border-slate-200/80 shadow-2xs">
                 <div className="text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1 flex items-center justify-between">
-                  <span>Kas Fisik Konsolidasi</span>
+                  <span>Total Uang Tunai</span>
                   <Wallet className="w-3.5 h-3.5 text-emerald-600" />
                 </div>
                 <div className="text-base sm:text-lg font-black text-emerald-600 tabular-nums">
-                  {formatIDR(globalTotals.actualCash)}
+                  {formatIDR(globalTotals.systemCash)}
                 </div>
                 <div className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5">
-                  Sistem: {formatIDR(globalTotals.systemCash)}
+                  Laci kasir, Kas Induk, dan Brankas
                 </div>
               </div>
 
@@ -1533,13 +1532,13 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
               <div className="bento-pod rounded-xl p-3 sm:p-3.5 bg-white/80 border border-slate-200/80 shadow-2xs">
                 <div className="text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1 flex items-center justify-between">
                   <span>Audit Kepatuhan Kas</span>
-                  <ShieldCheck className={`w-3.5 h-3.5 ${globalTotals.variance === 0 ? 'text-emerald-600' : 'text-rose-600'}`} />
+                  <ShieldCheck className={`w-3.5 h-3.5 ${globalTotals.hasDiscrepancy ? 'text-rose-600' : 'text-emerald-600'}`} />
                 </div>
-                <div className={`text-base sm:text-lg font-black tabular-nums ${globalTotals.variance === 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                  {globalTotals.variance === 0 ? 'Seimbang (100%)' : formatIDR(globalTotals.variance)}
+                <div className={`text-base sm:text-lg font-black tabular-nums ${globalTotals.hasDiscrepancy ? 'text-rose-600' : 'text-emerald-600'}`}>
+                  {globalTotals.hasDiscrepancy ? varianceText(globalTotals.variance) : 'Seimbang (100%)'}
                 </div>
                 <div className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5">
-                  {globalTotals.variance === 0 ? 'Kas laci klop dengan fisik' : 'Memerlukan investigasi'}
+                  {globalTotals.hasDiscrepancy ? 'Ada shift yang selisih, perlu dicek' : 'Kas laci klop dengan fisik'}
                 </div>
               </div>
             </div>
@@ -1555,8 +1554,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                     <th className="py-3 px-5 text-left whitespace-nowrap">Saldo Awal</th>
                     <th className="py-3 px-5 text-left whitespace-nowrap">Kas Masuk (+)</th>
                     <th className="py-3 px-5 text-left whitespace-nowrap">Kas Keluar (-)</th>
-                    <th className="py-3 px-5 text-left bg-slate-200/40 font-extrabold text-[#001E36] whitespace-nowrap">Saldo Sistem</th>
-                    <th className="py-3 px-5 text-left bg-[#00529C]/10 font-extrabold text-[#00529C] whitespace-nowrap">Saldo Fisik</th>
+                    <th className="py-3 px-5 text-left bg-slate-200/40 font-extrabold text-[#001E36] whitespace-nowrap">Total Uang Tunai</th>
                     <th className="py-3 px-5 text-center whitespace-nowrap">Status Selisih</th>
                     <th className="py-3 px-5 text-center whitespace-nowrap">Aksi</th>
                   </tr>
@@ -1598,11 +1596,8 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                       <td className="py-4 px-5 text-left font-mono font-extrabold text-[#001E36] bg-slate-100/50 whitespace-nowrap">
                         {formatIDR(item.systemCash)}
                       </td>
-                      <td className="py-4 px-5 text-left font-mono font-extrabold text-[#00529C] bg-[#00529C]/5 whitespace-nowrap">
-                        {formatIDR(item.actualCash)}
-                      </td>
                       <td className="py-4 px-5 text-center whitespace-nowrap">
-                        {item.variance === 0 ? (
+                        {!item.hasDiscrepancy ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-800 border border-emerald-300">
                             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                             Seimbang (Rp 0)
@@ -1610,7 +1605,7 @@ export const CashReportView: React.FC<CashReportViewProps> = ({
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500/15 text-rose-800 border border-rose-300">
                             <AlertTriangle className="w-3 h-3 text-rose-600" />
-                            Selisih {formatIDR(item.variance)}
+                            {varianceText(item.variance)}
                           </span>
                         )}
                       </td>

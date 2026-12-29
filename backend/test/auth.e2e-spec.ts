@@ -8,9 +8,10 @@ import bcrypt from 'bcryptjs';
 import { SignJWT } from 'jose';
 import pg from 'pg';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Roles } from '../src/auth/auth.decorators.js';
 import { AppModule } from '../src/app.module.js';
+import { DatabaseService } from '../src/database/database.service.js';
 import { configureApp } from '../src/app.setup.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -248,19 +249,87 @@ describe.skipIf(!url)('Auth (e2e)', () => {
     const stolen = cookieOf(loginRes).split(';')[0];
     const rotated = await agent.post('/api/v1/auth/refresh').expect(200);
 
-    // Dalam masa toleransi (tab bersamaan): hanya ditolak, sesi baru tetap hidup.
-    await request(server()).post('/api/v1/auth/refresh').set('Cookie', stolen).expect(401);
-    await request(server()).get('/api/v1/probe/any').set(bearer(rotated.body.accessToken)).expect(200);
-
     // Di luar masa toleransi: dianggap pencurian, semua sesi mati.
-    await pool.query(`UPDATE user_sessions SET revoked_at = now() - interval '1 minute' WHERE user_id = $1 AND revoke_reason = 'rotated'`, [u.id]);
+    await pool.query(`UPDATE user_sessions SET revoked_at = now() - interval '61 seconds' WHERE user_id = $1 AND revoke_reason = 'rotated'`, [u.id]);
     await request(server()).post('/api/v1/auth/refresh').set('Cookie', stolen).expect(401);
     await request(server()).get('/api/v1/probe/any').set(bearer(rotated.body.accessToken)).expect(401);
     const { rows } = await pool.query(`SELECT revoke_reason FROM user_sessions WHERE user_id = $1 AND revoke_reason = 'reuse_detected'`, [u.id]);
     expect(rows).toHaveLength(1);
   });
 
-  it('sesi mati bila tidak aktif melewati batas (8 jam)', async () => {
+  describe('token lama dalam masa toleransi (jawaban token baru hilang di HP)', () => {
+    const refreshWith = (cookie: string) => request(server()).post('/api/v1/auth/refresh').set('Cookie', cookie);
+    const rotatedOnce = async () => {
+      const u = await makeUser();
+      const agent = request.agent(server());
+      const old = cookieOf(await login(agent, u.username).expect(200)).split(';')[0];
+      const next = await agent.post('/api/v1/auth/refresh').expect(200);
+      return { u, agent, old, next: next.body.accessToken as string };
+    };
+
+    it('diterima, dan tetap hanya satu sesi yang aktif', async () => {
+      const { u, old, next } = await rotatedOnce();
+      const again = await refreshWith(old).expect(200);
+      await request(server()).get('/api/v1/probe/any').set(bearer(again.body.accessToken)).expect(200);
+      await request(server()).get('/api/v1/probe/any').set(bearer(next)).expect(401);
+      const { rows } = await pool.query(`SELECT count(*)::int n FROM user_sessions WHERE user_id = $1 AND revoked_at IS NULL`, [u.id]);
+      expect(rows[0].n).toBe(1);
+    });
+
+    it('beberapa permintaan bersamaan: semua diterima, satu sesi aktif', async () => {
+      const u = await makeUser();
+      const old = cookieOf(await login(request, u.username).expect(200)).split(';')[0];
+      const res = await Promise.all([1, 2, 3, 4].map(() => refreshWith(old)));
+      expect(res.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+      const { rows } = await pool.query(`SELECT count(*)::int n FROM user_sessions WHERE user_id = $1 AND revoked_at IS NULL`, [u.id]);
+      expect(rows[0].n).toBe(1);
+    });
+
+    it('ditolak setelah logout, login di perangkat lain, atau ganti password', async () => {
+      const a = await rotatedOnce();
+      await a.agent.post('/api/v1/auth/logout').expect(204);
+      await refreshWith(a.old).expect(401);
+
+      const b = await rotatedOnce();
+      const other = (await login(request, b.u.username).expect(200)).body.accessToken;
+      await refreshWith(b.old).expect(401);
+      await request(server()).get('/api/v1/probe/any').set(bearer(other)).expect(200); // perangkat baru tidak terganggu
+
+      const c = await rotatedOnce();
+      await request(server()).post('/api/v1/auth/change-password').set(bearer(c.next))
+        .send({ currentPassword: PASSWORD, newPassword: 'PasswordBaru-98765' }).expect(200);
+      await refreshWith(c.old).expect(401);
+      await request(server()).get('/api/v1/probe/any').set(bearer(c.next)).expect(200);
+    });
+  });
+
+  it('gangguan database saat refresh tidak menghapus tanda login', async () => {
+    const u = await makeUser();
+    const cookie = cookieOf(await login(request, u.username).expect(200)).split(';')[0];
+    const db = app.get(DatabaseService);
+    const spy = vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('database belum bangun'));
+    const down = await request(server()).post('/api/v1/auth/refresh').set('Cookie', cookie).expect(500);
+    expect(cookieOf(down)).toBe('');
+    spy.mockRestore();
+    await request(server()).post('/api/v1/auth/refresh').set('Cookie', cookie).expect(200);
+    const gone = await request(server()).post('/api/v1/auth/refresh').set('Cookie', 'brilink_refresh=tidak-dikenal').expect(401);
+    expect(cookieOf(gone)).toMatch(/brilink_refresh=;/);
+  });
+
+  it('Owner tetap masuk selama belum 7 hari tidak dibuka', async () => {
+    const u = await makeUser({ role: 'OWNER' });
+    const agent = request.agent(server());
+    const t = (await login(agent, u.username).expect(200)).body.accessToken;
+    const idle = (span: string) => pool.query(`UPDATE user_sessions SET last_activity_at = now() - $2::interval WHERE user_id = $1 AND revoked_at IS NULL`, [u.id, span]);
+    await idle('6 days');
+    await request(server()).get('/api/v1/probe/owner').set(bearer(t)).expect(200);
+    await idle('6 days');
+    await agent.post('/api/v1/auth/refresh').expect(200);
+    await idle('8 days');
+    await agent.post('/api/v1/auth/refresh').expect(401);
+  });
+
+  it('sesi kasir mati bila tidak aktif melewati batas (8 jam)', async () => {
     const u = await makeUser();
     const agent = request.agent(server());
     const t = (await login(agent, u.username).expect(200)).body.accessToken;

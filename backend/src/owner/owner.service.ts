@@ -129,9 +129,16 @@ export class OwnerService {
          FROM outlets o WHERE o.business_id = $1 AND o.is_active ORDER BY o.name`,
       [actor.businessId, today],
     );
-    const accounts = await this.db.query<{ id: string; name: string; institution_name: string | null; masked: string | null; balance: string; category: string; last_at: Date | null }>(
+    // Tiga mutasi terakhir tiap rekening tidak terikat periode: Owner mencocokkannya dengan m-banking.
+    const accounts = await this.db.query<{
+      id: string; name: string; institution_name: string | null; masked: string | null; balance: string; category: string;
+      recent: { id: string; at: string; description: string; side: 'DEBIT' | 'CREDIT'; amount: number; running: number | null }[];
+    }>(
       `SELECT a.id, a.name, a.institution_name, a.account_number_masked masked, a.current_balance balance, a.category,
-              (SELECT max(l.occurred_at) FROM ledger_entries l WHERE l.operational_account_id = a.id) last_at
+              COALESCE((SELECT json_agg(m ORDER BY m.seq DESC) FROM (
+                SELECT l.id, l.seq, l.occurred_at "at", COALESCE(l.description, j.description, '-') description, l.side, l.amount, l.running_balance_after running
+                  FROM ledger_entries l JOIN journal_entries j ON j.id = l.journal_entry_id
+                 WHERE l.operational_account_id = a.id ORDER BY l.seq DESC LIMIT 3) m), '[]'::json) recent
          FROM operational_accounts a WHERE a.business_id = $1 AND a.is_active AND a.category IN ('BANK_ACCOUNT', 'DIGITAL_ACCOUNT')
           AND ($2::uuid IS NULL OR a.outlet_id = $2) ORDER BY a.current_balance DESC, a.name`,
       [actor.businessId, outletId],
@@ -167,11 +174,14 @@ export class OwnerService {
       },
       performance7: await this.series(actor.businessId, { from: addDays(today, -6), to: today }, outletId),
       performance30: await this.series(actor.businessId, { from: addDays(today, -29), to: today }, outletId),
-      accounts: accounts.rows.map((a, i) => ({
-        id: a.id, bankName: a.institution_name ?? a.name, accountType: a.name,
-        maskedNumber: a.masked ?? '—', fullNumber: a.masked ?? '—',
-        balance: n(a.balance), isPrimary: i === 0, status: 'connected' as const,
-        lastSync: a.last_at ? `Mutasi terakhir ${fmtDateTimeShort(a.last_at)}` : 'Belum ada mutasi',
+      accounts: accounts.rows.map((a) => ({
+        id: a.id, bankName: a.institution_name ?? a.name, accountType: a.name, number: a.masked, balance: n(a.balance),
+        lastAt: a.recent[0] ? fmtDateTimeShort(new Date(a.recent[0].at)) : null,
+        // Sisi debit pada akun aset menambah saldo, jadi bertanda plus.
+        recent: a.recent.map((m) => ({
+          id: m.id, at: fmtDateTimeShort(new Date(m.at)), description: m.description,
+          amount: m.side === 'DEBIT' ? m.amount : -m.amount, balance: m.running,
+        })),
       })),
     };
   }

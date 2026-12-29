@@ -64,12 +64,13 @@ export interface OperationalAccount {
   id: string;
   bankName: string;
   accountType: string;
-  maskedNumber: string;
-  fullNumber: string;
+  /** Nomor rekening (disamarkan) bila Owner mengisinya. */
+  number: string | null;
   balance: number;
-  isPrimary: boolean;
-  status: 'connected' | 'syncing' | 'warning';
-  lastSync: string;
+  /** Waktu mutasi terakhir, mis. "20 Des 17:26 WIB"; null bila belum ada. */
+  lastAt: string | null;
+  /** Tiga mutasi terakhir, terbaru dulu. `amount` bertanda: plus menambah saldo. */
+  recent: { id: string; at: string; description: string; amount: number; balance: number | null }[];
 }
 
 export interface TransactionActivityLog {
