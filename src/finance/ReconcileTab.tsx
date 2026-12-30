@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { BottomSheet } from '../cashier/BottomSheet.tsx';
 import { cashApi, dateTime, type CountPreview, type ReconDetail, type ReconSummary } from '../cash/cashApi.ts';
+import { useBackLayer } from '../nav/history.ts';
 import { CountForm } from '../cash/CountForm.tsx';
 import { Badge, btnGhost, btnPrimary, Card, ErrorNote, errorText, Field, inputCls, rupiah, useLoad } from '../settings/ui.tsx';
 import { ReconcileDetail, STATUS, varianceCls, varianceText } from './ReconcileDetail.tsx';
@@ -81,6 +82,8 @@ export function ReconcileTab({ onPendingChange }: { onPendingChange?: () => void
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const refresh = () => { setStamp((n) => n + 1); onPendingChange?.(); };
+  const closeDetail = () => { setOpen(null); refresh(); };
+  useBackLayer(open !== null, closeDetail); // tombol kembali HP kembali ke daftar pencocokan, bukan keluar dari Keuangan
 
   async function openDetail(id: string) {
     setError(null);
@@ -92,7 +95,7 @@ export function ReconcileTab({ onPendingChange }: { onPendingChange?: () => void
   }
 
   if (open) {
-    return <ReconcileDetail detail={open} onBack={() => { setOpen(null); refresh(); }} onChanged={(d) => { setOpen(d); refresh(); }} />;
+    return <ReconcileDetail detail={open} onBack={closeDetail} onChanged={(d) => { setOpen(d); refresh(); }} />;
   }
   const o = ov.data;
   const pending = (list.data ?? []).filter((r) => r.status === 'PENDING_REVIEW');

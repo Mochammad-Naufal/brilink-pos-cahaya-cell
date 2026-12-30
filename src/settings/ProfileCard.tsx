@@ -21,12 +21,12 @@ export function ProfileCard({ state, fallbackName }: { state: OwnerProfileState;
 
   return (
     <section className="flex flex-col items-center px-4 pb-1 pt-2 text-center fx-fade">
-      <Avatar name={name} photo={profile?.photo ?? null} size={96} />
-      <button type="button" onClick={() => { setOpen(true); setImage(null); setError(null); }} className="mt-3 text-sm font-bold text-[#00529C] hover:underline">
+      <span className="inline-flex rounded-full border-4 border-[#FF6600]"><Avatar name={name} photo={profile?.photo ?? null} size={88} /></span>
+      <button type="button" onClick={() => { setOpen(true); setImage(null); setError(null); }} className="mt-0.5 h-11 cursor-pointer px-3 text-[15px] font-bold text-[#00529C] hover:underline">
         {profile?.photo ? 'Ubah foto' : 'Tambah foto'}
       </button>
-      <h2 className="mt-2 text-xl font-extrabold tracking-tight text-[#001E36]">{name}</h2>
-      <p className="text-sm text-slate-500">Owner{profile?.businessName ? ` · ${profile.businessName}` : ''}</p>
+      <h2 className="text-[25px] font-extrabold leading-tight tracking-tight text-[#001E36]">{name}</h2>
+      <p className="mt-0.5 text-[15px] text-slate-600">Owner{profile?.businessName ? ` ${profile.businessName}` : ''}</p>
       {open && (
         <BottomSheet title="Foto profil" onClose={() => (busy ? undefined : setOpen(false))}>
           <div className="space-y-4 text-left">

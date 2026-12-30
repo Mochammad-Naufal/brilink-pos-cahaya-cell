@@ -1,150 +1,141 @@
-import { useState, type FormEvent } from 'react';
-import { commissionOf, emptyTiers, rowsToTiers, TierEditor, tiersToRows, type TierRowState } from './TierEditor.tsx';
+import { useRef, useState, type FormEvent } from 'react';
+import { closeLayer } from '../nav/history.ts';
+import { emptyTiers, netLabel, netOf, rangeName, TierEditor, tiersToRows, useTiers } from './TierEditor.tsx';
 import { settingsApi, type FundFlow, type ServiceItem } from './settingsApi.ts';
-import { Badge, btnGhost, btnPrimary, Card, ErrorNote, errorText, Field, inputCls, rupiah, useLoad } from './ui.tsx';
+import { Choice, GroupTitle, Input, Loading, Page, softBtn, Tear, Ticket } from './ticket.tsx';
+import { ErrorNote, errorText, rupiah, useLoad } from './ui.tsx';
 
 const FLOW_LABEL: Record<FundFlow, string> = {
-  CASH_IN_ACCOUNT_OUT: 'Nasabah serahkan tunai, saldo rekening berkurang (transfer, top-up, bayar tagihan)',
-  ACCOUNT_IN_CASH_OUT: 'Saldo rekening bertambah, tunai keluar (tarik tunai)',
+  CASH_IN_ACCOUNT_OUT: 'Uang tunai masuk, rekening berkurang',
+  ACCOUNT_IN_CASH_OUT: 'Rekening bertambah, uang tunai keluar',
 };
 
-function TiersView({ s }: { s: ServiceItem }) {
+function ServiceTicket({ s, onEdit }: { s: ServiceItem; onEdit: () => void }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full table-fixed text-sm min-w-[520px]">
-        <thead>
-          <tr className="text-left text-[11px] text-slate-500">
-            <th className="py-1 font-semibold w-[34%]">Nominal</th>
-            <th className="py-1 font-semibold text-right">Fee dalam</th>
-            <th className="py-1 font-semibold text-right">Komisi BRI</th>
-            <th className="py-1 font-semibold text-right">Fee luar</th>
-            <th className="py-1 font-semibold text-right">Bersih agen</th>
-          </tr>
-        </thead>
-        <tbody>
-          {s.tiers.map((t) => (
-            <tr key={t.minAmount} className="border-t border-slate-100">
-              <td className="py-1.5">{rupiah(t.minAmount)} {t.maxAmount === null ? 'ke atas' : `– ${rupiah(t.maxAmount)}`}</td>
-              <td className="py-1.5 text-right text-slate-600">{rupiah(t.systemFee)}</td>
-              <td className="py-1.5 text-right text-slate-600">{t.commissionPercent}% ({rupiah(commissionOf(t.systemFee, t.commissionPercent))})</td>
-              <td className="py-1.5 text-right text-slate-600">{rupiah(t.feeAmount)}</td>
-              <td className="py-1.5 text-right font-semibold">{rupiah(t.feeAmount + commissionOf(t.systemFee, t.commissionPercent) - t.systemFee)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Ticket>
+      <div className="flex items-center justify-between gap-2.5 py-3.5 pl-[18px] pr-4">
+        <div className="min-w-0">
+          <h3 className="break-words text-[19px] font-extrabold leading-snug text-[#001E36]">{s.name}</h3>
+          <p className="mt-0.5 text-[13px] text-slate-600">{s.isActive ? FLOW_LABEL[s.fundFlow] : <b className="text-[#A61B1B]">Nonaktif, tidak bisa dipilih kasir</b>}</p>
+        </div>
+        <button type="button" aria-label={`Ubah ${s.name}`} className={softBtn} onClick={onEdit}>Ubah</button>
+      </div>
+      <Tear />
+      <ul className={`px-[18px] pb-3 pt-2 ${s.isActive ? '' : 'opacity-60'}`}>
+        {s.tiers.map((t, i) => {
+          const net = netOf(t);
+          return (
+            <li key={t.minAmount} className="flex items-center justify-between gap-3 py-[7px]">
+              <span className="text-[15px] text-[#001E36]">{rangeName(t.maxAmount, i === 0 ? null : s.tiers[i - 1].maxAmount)}</span>
+              <span className="shrink-0 text-right">
+                <b className="block text-lg font-extrabold leading-snug tabular-nums text-[#001E36]">{rupiah(t.feeAmount)}</b>
+                <span className={`block text-[13px] tabular-nums ${net < 0 ? 'font-bold text-[#A61B1B]' : 'text-slate-600'}`}>{netLabel(net)} {rupiah(Math.abs(net))}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </Ticket>
   );
 }
 
-function ServiceCard({ s, onChanged }: { s: ServiceItem; onChanged: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const [rows, setRows] = useState<TierRowState[]>(() => tiersToRows(s.tiers));
+function EditFeePage({ s, onSaved, onClose, onToggled }: { s: ServiceItem; onSaved: () => Promise<void>; onClose: () => void; onToggled: () => Promise<void> }) {
+  const tiers = useTiers(() => tiersToRows(s.tiers));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
   async function run(fn: () => Promise<unknown>) {
     setBusy(true); setError(null);
-    try { await fn(); await onChanged(); return true; } catch (e) { setError(errorText(e)); return false; } finally { setBusy(false); }
+    try { await fn(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
-  async function saveTiers() {
-    const { tiers, error: err } = rowsToTiers(rows);
-    if (err) return setError(err);
-    if (await run(() => settingsApi.replaceTiers(s.id, tiers))) setEditing(false);
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const r = tiers.read();
+    if (r.error) return setError(r.error);
+    void run(async () => { await settingsApi.replaceTiers(s.id, r.tiers); await onSaved(); });
   }
-
+  const toggle = (
+    <div className="mt-4 flex items-center justify-between gap-4 border-t-2 border-dashed border-[#A9C3DB] pt-4">
+      <p className="text-sm leading-snug text-slate-600">
+        <b className="block text-base text-[#001E36]">{s.isActive ? 'Tidak dipakai lagi?' : 'Layanan ini nonaktif'}</b>
+        {s.isActive ? 'Kasir tidak bisa memilihnya, riwayat tetap ada.' : 'Kasir belum bisa memilihnya.'}
+      </p>
+      <button type="button" className={softBtn} disabled={busy} onClick={() => void run(async () => { await settingsApi.updateService(s.id, { isActive: !s.isActive }); await onToggled(); })}>{s.isActive ? 'Nonaktifkan' : 'Aktifkan'}</button>
+    </div>
+  );
   return (
-    <Card className={s.isActive ? '' : 'opacity-70'}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="font-extrabold text-[#001E36]">{s.name} {!s.isActive && <Badge tone="slate">Nonaktif</Badge>}</h3>
-          <p className="text-xs text-slate-500 mt-0.5">{FLOW_LABEL[s.fundFlow]}</p>
-        </div>
-        <div className="flex gap-2">
-          {!editing && <button className={btnGhost} onClick={() => { setRows(tiersToRows(s.tiers)); setEditing(true); }}>Ubah fee</button>}
-          <button className={btnGhost} disabled={busy} onClick={() => run(() => settingsApi.updateService(s.id, { isActive: !s.isActive }))}>
-            {s.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-          </button>
-        </div>
-      </div>
-      <div className="mt-3">
-        {editing ? (
-          <div className="space-y-3">
-            <TierEditor rows={rows} onChange={setRows} />
-            <p className="text-[11px] text-slate-400">Fee lama tetap tersimpan sebagai riwayat. Fee baru berlaku untuk transaksi berikutnya. Komisi fee dalam dari BRI diakumulasi dan dicatat di tab Komisi BRI.</p>
-            <div className="flex gap-2">
-              <button className={btnPrimary} disabled={busy} onClick={saveTiers}>Simpan fee</button>
-              <button className={btnGhost} onClick={() => { setEditing(false); setError(null); }}>Batal</button>
-            </div>
-          </div>
-        ) : <TiersView s={s} />}
-      </div>
-      <div className="mt-2"><ErrorNote text={error} /></div>
-    </Card>
+    <Page narrow title={`Ubah fee ${s.name}`} sub="Tekan karcis untuk mengubah tarifnya." onBack={closeLayer} onLayerBack={() => { if (busy) return false; onClose(); }} action={{ label: 'Simpan fee', form: 'ubah-fee', busy }} footer={toggle}>
+      <form id="ubah-fee" onSubmit={submit}>
+        <TierEditor {...tiers.editor} />
+        <div className="mt-3"><ErrorNote text={error} /></div>
+        <p className="mt-1 px-0.5 text-sm leading-relaxed text-slate-600">Fee baru dipakai mulai transaksi berikutnya. Fee lama tetap tersimpan.</p>
+      </form>
+    </Page>
   );
 }
 
-function NewServiceForm({ onDone }: { onDone: () => void }) {
+function NewServicePage({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose: () => void }) {
   const [name, setName] = useState('');
   const [fundFlow, setFundFlow] = useState<FundFlow>('CASH_IN_ACCOUNT_OUT');
   const [follows, setFollows] = useState(false);
-  const [rows, setRows] = useState<TierRowState[]>(emptyTiers);
+  const tiers = useTiers(emptyTiers);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const { tiers, error: err } = rowsToTiers(rows);
-    if (err) return setError(err);
+    const r = tiers.read();
+    if (r.error) return setError(r.error);
     setBusy(true); setError(null);
     try {
-      await settingsApi.createService({ name: name.trim(), fundFlow, feeFollowsPrincipalAccount: follows, tiers });
-      onDone();
-    } catch (e2) { setError(errorText(e2)); } finally { setBusy(false); }
+      await settingsApi.createService({ name: name.trim(), fundFlow, feeFollowsPrincipalAccount: follows, tiers: r.tiers });
+      await onSaved();
+    } catch (e2) { setError(errorText(e2)); setBusy(false); }
   }
 
   return (
-    <Card>
-      <form onSubmit={submit} className="space-y-4">
-        <h3 className="font-extrabold text-[#001E36]">Tambah layanan</h3>
-        <div className="grid sm:grid-cols-2 gap-3">
-          <Field label="Nama layanan"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="mis. Transfer Antar Bank" required /></Field>
-          <Field label="Jenis aliran dana">
-            <select className={inputCls} value={fundFlow} onChange={(e) => setFundFlow(e.target.value as FundFlow)}>
-              <option value="CASH_IN_ACCOUNT_OUT">Tunai masuk, saldo rekening berkurang</option>
-              <option value="ACCOUNT_IN_CASH_OUT">Saldo rekening bertambah, tunai keluar</option>
-            </select>
-          </Field>
-        </div>
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={follows} onChange={(e) => setFollows(e.target.checked)} />
-          Fee otomatis masuk ke rekening yang sama dengan uang pokok (seperti tarik tunai)
-        </label>
-        <div>
-          <p className="text-xs font-semibold text-slate-600 mb-2">Fee berdasarkan nominal transaksi</p>
-          <p className="text-[11px] text-slate-400 mb-2">Fee dalam = admin yang dipotong sistem BRI dari rekening agen. Komisi BRI = persen dari fee dalam yang dikembalikan BRI ke agen (dibulatkan ke bawah, cair berkala). Fee luar = jasa agen yang dibayar pelanggan.</p>
-          <TierEditor rows={rows} onChange={setRows} />
-        </div>
-        <ErrorNote text={error} />
-        <button className={btnPrimary} disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan layanan'}</button>
+    <Page narrow title="Tambah layanan" onBack={closeLayer} onLayerBack={() => { if (busy) return false; onClose(); }} action={{ label: 'Simpan layanan', form: 'layanan-baru', busy }}>
+      <form id="layanan-baru" onSubmit={submit}>
+        <Ticket>
+          <div className="grid gap-[18px] p-[18px]">
+            <Input label="Nama layanan" value={name} onChange={setName} placeholder="Contoh: Bayar Listrik" required maxLength={80} />
+            <Choice label="Uangnya bergerak ke mana?" value={fundFlow} onChange={setFundFlow} options={[
+              { id: 'CASH_IN_ACCOUNT_OUT', title: 'Pelanggan memberi tunai', hint: 'Laci bertambah, rekening berkurang. Seperti transfer.' },
+              { id: 'ACCOUNT_IN_CASH_OUT', title: 'Pelanggan mengambil tunai', hint: 'Rekening bertambah, laci berkurang. Seperti tarik tunai.' },
+            ]} />
+          </div>
+          <Tear />
+          <label className="flex cursor-pointer items-center gap-4 px-[18px] py-4">
+            <span className="flex-1 text-sm leading-snug text-slate-600"><b className="block text-[15px] text-[#001E36]">Fee ikut masuk rekening</b>Matikan kalau fee dibayar tunai.</span>
+            <input type="checkbox" role="switch" checked={follows} onChange={(e) => setFollows(e.target.checked)} className="peer sr-only" />
+            <span aria-hidden="true" className="relative h-[30px] w-[52px] shrink-0 rounded-full bg-[#7F9BB5] transition-colors after:absolute after:left-[3px] after:top-[3px] after:h-6 after:w-6 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-[#00529C] peer-checked:after:translate-x-[22px] peer-focus-visible:ring-2 peer-focus-visible:ring-[#FF6600]" />
+          </label>
+        </Ticket>
+        <div className="mb-2.5 mt-6"><GroupTitle>Tarif</GroupTitle></div>
+        <TierEditor {...tiers.editor} />
+        <div className="mt-3"><ErrorNote text={error} /></div>
       </form>
-    </Card>
+    </Page>
   );
 }
 
-export function ServicesTab() {
+export function ServicesTab({ onBack }: { onBack: () => void }) {
   const { data, error, reload } = useLoad(settingsApi.services);
-  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState<{ kind: 'new' } | { kind: 'edit'; id: string } | null>(null);
+  const keep = useRef(0);
+  const close = () => setForm(null);
+  const saved = async () => { await reload(); close(); };
+  const editing = form?.kind === 'edit' ? data?.find((s) => s.id === form.id) : undefined;
+
+  if (form?.kind === 'new') return <NewServicePage onSaved={saved} onClose={close} />;
+  if (editing) return <EditFeePage key={editing.id} s={editing} onSaved={saved} onClose={close} onToggled={reload} />;
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-slate-500">Layanan yang bisa dicatat kasir beserta fee dalam (BRI) dan fee luar (agen).</p>
-        {!adding && <button className={btnPrimary} onClick={() => setAdding(true)}>+ Tambah layanan</button>}
-      </div>
-      {adding && <NewServiceForm onDone={() => { setAdding(false); void reload(); }} />}
+    <Page title="Layanan dan fee" onBack={onBack} keep={keep} action={{ label: 'Tambah layanan', onClick: () => setForm({ kind: 'new' }) }}>
       <ErrorNote text={error} />
-      {data?.length === 0 && !adding && <Card><p className="text-sm text-slate-500">Belum ada layanan. Tambahkan layanan pertama Anda.</p></Card>}
-      {data?.map((s) => <ServiceCard key={s.id} s={s} onChanged={reload} />)}
-    </div>
+      {!data && !error && <Loading />}
+      {data?.length === 0 && <Ticket className="p-[18px]"><p className="text-[15px] text-slate-600">Belum ada layanan. Tekan "Tambah layanan" untuk membuat yang pertama.</p></Ticket>}
+      <div className="grid items-start gap-3.5 lg:grid-cols-2 xl:grid-cols-3">
+        {data?.map((s) => <ServiceTicket key={s.id} s={s} onEdit={() => setForm({ kind: 'edit', id: s.id })} />)}
+      </div>
+    </Page>
   );
 }

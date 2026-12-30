@@ -5,7 +5,8 @@
 // otomatis saat tombol kembali ditekan. Langkah ke-0 adalah penjaga: sampai di sana, Owner diminta menekan sekali lagi.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
-interface Step { nav: true; i: number; path: string; overlay?: boolean }
+/** `prev`: halaman yang tepat di bawah halaman ini, supaya tombol Kembali di layar tahu apakah cukup mundur. */
+interface Step { nav: true; i: number; path: string; overlay?: boolean; prev?: string }
 export interface Layer { i: number; onBack: () => boolean | void; root: HTMLElement | null; dirty: boolean }
 export type Notice = { kind: 'exit' } | { kind: 'unsaved'; discard: () => void } | null;
 
@@ -47,7 +48,7 @@ function onPop(e: PopStateEvent) {
 
   const closing = layers.filter((l) => l.i > to.i).sort((a, b) => b.i - a.i);
   for (const layer of closing) {
-    const keep = () => { layer.i = to.i + 1; put({ nav: true, i: layer.i, path: to.path, overlay: true }, 'push'); };
+    const keep = () => { layer.i = to.i + 1; put({ nav: true, i: layer.i, path: to.path, overlay: true, prev: to.prev }, 'push'); };
     if (notice?.kind === 'unsaved') { setNotice(null); keep(); return; } // kembali saat ditanya = lanjut mengisi
     if (layer.dirty) {
       keep();
@@ -97,12 +98,21 @@ export function startHistory(): () => void {
 
 export function navigate(path: string) {
   leaveGuard();
-  if (path === step.path && !step.overlay) return;
+  if (path === step.path) return; // sudah di halaman itu; pop-up yang sedang terbuka menutup dirinya sendiri
   if (step.overlay) { // berpindah dari dalam pop-up: langkah pop-up dipakai ulang untuk halaman tujuan
     layers = layers.filter((l) => l.i !== step.i);
-    put({ nav: true, i: step.i, path }, 'replace');
-  } else put({ nav: true, i: step.i + 1, path }, 'push');
+    put({ nav: true, i: step.i, path, prev: step.path }, 'replace');
+  } else put({ nav: true, i: step.i + 1, path, prev: step.path }, 'push');
 }
+
+/** Tombol Kembali di layar untuk halaman di dalam halaman lain: sama dengan tombol kembali HP, tidak menambah langkah. */
+export function goUp(parent: string) {
+  if (step.prev === parent && step.i > 1) window.history.back();
+  else put({ nav: true, i: step.i, path: parent }, 'replace'); // dibuka langsung dari alamatnya
+}
+
+/** Menutup lapisan paling atas lewat jalur yang sama dengan tombol kembali HP, termasuk pertanyaan isian yang belum disimpan. */
+export const closeLayer = () => window.history.back();
 
 /** Setelah keluar akun, alamat kembali ke awal supaya akun berikutnya tidak dibawa ke halaman orang lain. */
 export function resetPath() {
@@ -113,7 +123,7 @@ export function resetPath() {
 function openLayer(layer: Layer) {
   leaveGuard();
   if (step.overlay && !isLive(step.i)) layer.i = step.i; // pakai ulang langkah kosong
-  else { layer.i = step.i + 1; put({ nav: true, i: layer.i, path: step.path, overlay: true }, 'push'); }
+  else { layer.i = step.i + 1; put({ nav: true, i: layer.i, path: step.path, overlay: true, prev: step.prev }, 'push'); }
   layers = [...layers, layer];
 }
 
@@ -133,10 +143,11 @@ export function useBackLayer(open: boolean, onBack: () => boolean | void, root?:
   }, [open]);
 }
 
-/** Halaman aktif menurut alamat web. Alamat yang tidak dikenal (mis. milik peran lain) dianggap halaman awal. */
+/** Halaman aktif menurut alamat web; alamat di bawahnya (mis. /pengaturan/rekening) ikut halaman induknya. Alamat yang tidak dikenal (mis. milik peran lain) dianggap halaman awal. */
 export function useRoute<T extends string>(routes: Record<T, string>, home: T): [T, (id: T) => void] {
   const path = useSyncExternalStore((f) => { pathListeners.add(f); return () => pathListeners.delete(f); }, () => step.path);
-  const id = (Object.keys(routes) as T[]).find((k) => routes[k] === path) ?? home;
+  const ids = Object.keys(routes) as T[];
+  const id = ids.find((k) => routes[k] === path) ?? ids.find((k) => routes[k] !== '/' && path.startsWith(`${routes[k]}/`)) ?? home;
   return [id, (next) => navigate(routes[next] ?? routes[home])];
 }
 

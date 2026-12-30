@@ -1,21 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { settingsApi } from './settingsApi.ts';
-import { btnPrimary, Card, ErrorNote, errorText, Field, inputCls, MoneyInput, rupiah, useLoad } from './ui.tsx';
+import { GroupTitle, Input, Loading, mainBtn, Money, Page, Tear, Ticket } from './ticket.tsx';
+import { ErrorNote, errorText, rupiah, useLoad } from './ui.tsx';
 
 const dateLabel = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
 
-function Tile({ label, value, hint, accent }: { label: string; value: number; hint: string; accent?: boolean }) {
-  return (
-    <div className={`rounded-2xl border p-4 ${accent ? 'border-[#FF6600]/40 bg-orange-50' : 'border-slate-200 bg-white'}`}>
-      <p className="text-[11px] font-semibold text-slate-500">{label}</p>
-      <p className="mt-1 text-xl font-extrabold text-[#001E36]">{rupiah(value)}</p>
-      <p className="mt-0.5 text-[11px] text-slate-400">{hint}</p>
-    </div>
-  );
-}
-
 /** Komisi fee dalam dari BRI diakumulasi, lalu dicatat saat BRI mencairkannya ke rekening agen. */
-export function CommissionTab() {
+export function CommissionTab({ onBack }: { onBack: () => void }) {
   const { data, error, reload } = useLoad(settingsApi.commission);
   const accounts = useLoad(settingsApi.accounts);
   const banks = (accounts.data ?? []).filter((a) => a.isActive && (a.category === 'BANK_ACCOUNT' || a.category === 'DIGITAL_ACCOUNT'));
@@ -24,73 +15,92 @@ export function CommissionTab() {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const selectId = useId();
 
-  const problem = !accountId ? 'Pilih rekening yang menerima pencairan.'
-    : Number(amount || 0) < 1 ? 'Isi nominal yang cair.'
-    : data && Number(amount) > data.pending ? `Nominal melebihi komisi yang menunggu cair (${rupiah(data.pending)}).` : null;
+  const problem = Number(amount || 0) < 1 ? 'Isi nominal yang masuk.'
+    : data && Number(amount) > data.pending ? `Nominalnya melebihi komisi yang belum dicairkan (${rupiah(data.pending)}).`
+    : !accountId ? 'Pilih rekening yang menerima komisi.' : null;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (problem || busy) return;
-    setBusy(true); setFormError(null); setSaved(false);
+    if (busy) return;
+    setSaved(null); setFormError(problem);
+    if (problem) return;
+    setBusy(true);
     try {
       await settingsApi.settleCommission({ amount: Number(amount), accountId, ...(note.trim() ? { note: note.trim() } : {}) });
-      setAmount(''); setNote(''); setSaved(true);
+      setSaved(`${rupiah(Number(amount))} tercatat masuk ke ${banks.find((b) => b.id === accountId)?.name ?? 'rekening'}.`);
+      setAmount(''); setNote('');
       await reload();
     } catch (e2) { setFormError(errorText(e2)); } finally { setBusy(false); }
   }
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-slate-500">
-        Komisi BRI dari fee dalam diakui sebagai pendapatan saat transaksi, tetapi uangnya diakumulasi BRI dan cair berkala.
-        Catat di sini saat komisi masuk ke rekening, supaya saldo rekening di aplikasi sama dengan saldo sebenarnya.
-      </p>
+    <Page title="Komisi BRI" onBack={onBack}>
       <ErrorNote text={error} />
+      {!data && !error && <Loading />}
       {data && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 fx-fade">
-          <Tile label="Menunggu cair" value={data.pending} hint="Belum masuk rekening" accent />
-          <Tile label="Total komisi diakui" value={data.accrued} hint="Dari semua transaksi" />
-          <Tile label="Sudah cair" value={data.settled} hint="Sudah dicatat masuk rekening" />
+        <div className="grid items-start gap-6 lg:grid-cols-2">
+          <div className="lg:space-y-6">
+            <Ticket className="fx-fade">
+              <div className="px-[18px] pb-[18px] pt-5 text-center">
+                <p className="text-[15px] text-slate-600">Belum dicairkan BRI</p>
+                <p className="mt-0.5 break-words text-[34px] font-extrabold leading-tight tracking-tight tabular-nums text-[#00529C] sm:text-[38px]">{rupiah(data.pending)}</p>
+              </div>
+              <Tear />
+              <div className="grid grid-cols-2 gap-3 px-[18px] pb-4 pt-[15px] text-center text-sm text-slate-600">
+                <p>Total komisi<b className="block text-[17px] tabular-nums text-[#001E36]">{rupiah(data.accrued)}</b></p>
+                <p>Sudah cair<b className="block text-[17px] tabular-nums text-[#001E36]">{rupiah(data.settled)}</b></p>
+              </div>
+            </Ticket>
+            <section className="hidden lg:block"><History items={data.settlements} /></section>
+          </div>
+          <section>
+            <GroupTitle>Catat komisi yang masuk</GroupTitle>
+            <Ticket className="mt-2.5 p-[18px]">
+              <form onSubmit={submit} className="grid gap-4">
+                <p className="text-sm leading-relaxed text-slate-600">Isi saat BRI mengirim komisi, supaya saldo di aplikasi sama dengan saldo aslinya.</p>
+                <Money label="Nominal yang masuk" value={amount} onChange={(v) => { setAmount(v); setFormError(null); }} />
+                <div>
+                  <label htmlFor={selectId} className="mb-1.5 block text-sm font-bold text-[#001E36]">Masuk ke rekening</label>
+                  <select id={selectId} value={accountId} onChange={(e) => { setAccountId(e.target.value); setFormError(null); }} className={`h-[50px] w-full cursor-pointer rounded-xl border-[1.5px] border-[#A9C3DB] bg-white px-3 text-[17px] outline-none focus:border-[#00529C] focus:ring-2 focus:ring-[#00529C]/20 ${accountId ? 'font-bold text-[#001E36]' : 'font-medium text-slate-500'}`}>
+                    <option value="">Pilih rekening</option>
+                    {banks.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                </div>
+                <Input label="Catatan (boleh kosong)" value={note} onChange={setNote} maxLength={200} placeholder="Contoh: komisi November" />
+                <ErrorNote text={formError} />
+                {saved && <p role="status" className="fx-fade rounded-xl bg-emerald-50 px-3.5 py-2.5 text-sm font-semibold text-emerald-800">{saved}</p>}
+                <button className={mainBtn} disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan komisi masuk'}</button>
+              </form>
+            </Ticket>
+          </section>
+          <section className="lg:hidden"><History items={data.settlements} /></section>
         </div>
       )}
-      <div className="grid gap-4 lg:grid-cols-2 items-start">
-        <Card>
-          <form onSubmit={submit} className="space-y-3">
-            <h3 className="font-extrabold text-[#001E36]">Catat pencairan komisi</h3>
-            <Field label="Nominal yang cair"><MoneyInput value={amount} onChange={setAmount} placeholder="0" /></Field>
-            <Field label="Masuk ke rekening">
-              <select className={inputCls} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                <option value="">Pilih rekening…</option>
-                {banks.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-            </Field>
-            <Field label="Catatan (opsional)" hint="Mis. periode komisi atau nomor referensi.">
-              <input className={inputCls} value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
-            </Field>
-            {(amount !== '' || accountId !== '') && problem && <p className="text-xs text-amber-700">{problem}</p>}
-            <ErrorNote text={formError} />
-            {saved && <p role="status" className="text-sm font-semibold text-emerald-700 fx-fade">Pencairan tercatat.</p>}
-            <button className={btnPrimary} disabled={busy || !!problem}>{busy ? 'Menyimpan…' : 'Simpan pencairan'}</button>
-          </form>
-        </Card>
-        <Card>
-          <h3 className="font-extrabold text-[#001E36] mb-2">Riwayat pencairan</h3>
-          {data && data.settlements.length === 0 && <p className="text-sm text-slate-500">Belum ada pencairan yang dicatat.</p>}
-          <ul className="divide-y divide-slate-100">
-            {data?.settlements.map((s) => (
-              <li key={s.id} className="py-2 flex items-start justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <p className="font-semibold text-slate-700">{dateLabel(s.settledOn)} · {s.accountName}</p>
-                  {s.note && <p className="text-xs text-slate-400 break-words">{s.note}</p>}
-                </div>
-                <b className="shrink-0 text-emerald-700">+{rupiah(s.amount)}</b>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      </div>
-    </div>
+    </Page>
+  );
+}
+
+function History({ items }: { items: { id: string; amount: number; settledOn: string; note: string | null; accountName: string }[] }) {
+  return (
+    <>
+      <GroupTitle>Riwayat</GroupTitle>
+      <Ticket className="mt-2.5 px-[18px] py-1.5">
+        {items.length === 0 && <p className="py-2.5 text-[15px] text-slate-600">Belum ada komisi yang dicatat masuk.</p>}
+        <ul className="divide-y-2 divide-dashed divide-[#C9DAE9]">
+          {items.map((s) => (
+            <li key={s.id} className="flex justify-between gap-3 py-3">
+              <span className="min-w-0">
+                <b className="block text-[15px] text-[#001E36]">{dateLabel(s.settledOn)}</b>
+                <span className="block break-words text-sm text-slate-600">{s.accountName}{s.note ? `. ${s.note}` : ''}</span>
+              </span>
+              <b className="shrink-0 text-[17px] font-extrabold tabular-nums text-emerald-800">+{rupiah(s.amount)}</b>
+            </li>
+          ))}
+        </ul>
+      </Ticket>
+    </>
   );
 }

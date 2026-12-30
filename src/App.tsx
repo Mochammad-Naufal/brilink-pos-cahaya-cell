@@ -37,6 +37,7 @@ import { ReviewSheet } from './owner/ReviewSheet';
 import { CustomDateRangeModal } from './components/CustomDateRangeModal';
 import { useAuth } from './auth/AuthContext.tsx';
 import { SettingsView } from './settings/SettingsView.tsx';
+import { SETTINGS_BG } from './settings/ticket.tsx';
 import { ProfileMenu } from './components/ProfileMenu.tsx';
 import { useOwnerProfile } from './owner/profileApi.ts';
 import { FinanceView } from './finance/FinanceView.tsx';
@@ -257,7 +258,7 @@ export default function App() {
           </div>
 
           {/* BARIS KEDUA PADA MOBILE / KONTROL FILTER (Row 2 di Mobile, Bersebelahan di Desktop) */}
-          <div className="flex items-center justify-between lg:justify-end gap-2 sm:gap-2.5 w-full lg:w-auto">
+          <div className={`${activeNav === 'settings' ? 'hidden lg:flex' : 'flex'} items-center justify-between lg:justify-end gap-2 sm:gap-2.5 w-full lg:w-auto`}>
             {/* Filter Dropdowns Container: Grid 2 kolom di Mobile (50%-50%), flex biasa di Desktop */}
             <div className="grid grid-cols-2 lg:flex items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
               {/* Identitas Outlet (Statis - Non-Interactive) */}
@@ -269,8 +270,8 @@ export default function App() {
                 <span className="truncate">{currentOutletName}</span>
               </div>
 
-              {/* Searchable Dropdown: Period (Filter Satu-satunya) */}
-              <SearchableDropdown
+              {/* Searchable Dropdown: Period (Filter Satu-satunya). Tidak tampil di Pengaturan karena tidak berpengaruh di sana. */}
+              {activeNav !== 'settings' && <SearchableDropdown
                 options={periodOptions}
                 selectedId={selectedPeriod}
                 onSelect={(id) => {
@@ -284,7 +285,7 @@ export default function App() {
                 searchPlaceholder="Ketik periode..."
                 className="w-full lg:w-auto"
                 align="right"
-              />
+              />}
             </div>
 
             {/* Desktop Actions: Notification & Profile Avatar di sisi kanan saat Desktop */}
@@ -300,7 +301,7 @@ export default function App() {
       </header>
 
       {/* 2. Main Work Area: Scrollable Content Canvas + Sticky Dock */}
-      <div className="flex-1 w-full overflow-y-auto overflow-x-hidden">
+      <div className={`flex-1 w-full overflow-y-auto overflow-x-hidden ${activeNav === 'settings' ? SETTINGS_BG : ''}`}>
         <div className="w-full max-w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex gap-4 md:gap-5 items-start">
           {/* Adaptive Floating Navigation Rail (84px -> 232px Floating Overlay) */}
           <AdaptiveNavigationRail
